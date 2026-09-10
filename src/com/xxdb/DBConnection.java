@@ -430,6 +430,10 @@ public class DBConnection {
         }
 
         private int generateRequestFlag(boolean clearSessionMemory){
+            return generateRequestFlag(clearSessionMemory, compress_);
+        }
+
+        private int generateRequestFlag(boolean clearSessionMemory, boolean compress){
             if (this.python_ && this.kdb_) {
                 throw new IllegalArgumentException("The param 'usePython' and 'useKdb' cannot be set simultaneously.");
             }
@@ -441,7 +445,7 @@ public class DBConnection {
                 flag += 4;
             if(clearSessionMemory)
                 flag += 16;
-            if(this.compress_)
+            if(compress)
                 flag += 64;
             if (this.python_)
                 flag += 2048;
@@ -578,10 +582,10 @@ public class DBConnection {
             return run(script, "script", (ProgressListener)null, args, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, false, seqNum);
         }
 
-        private Entity run(String script, ProgressListener listener,int priority, int parallelism, int fetchSize, boolean clearMemory, String tableName, long seqNum) throws IOException{
-            List<Entity> args = new ArrayList<>();
-            return run(script, "script", listener, args, priority, parallelism, fetchSize, clearMemory, tableName,seqNum);
+        private Entity run(String script, ProgressListener listener,int priority, int parallelism, int fetchSize, boolean clearMemory, String tableName, long seqNum, boolean compress) throws IOException{
+            return run(script, "script", listener, Collections.emptyList(), priority, parallelism, fetchSize, clearMemory, tableName, seqNum, compress);
         }
+
         private Entity run(String function, List<Entity> arguments,long seqNum) throws IOException {
             return run(function,"function", (ProgressListener)null, arguments, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, false, seqNum);
         }
@@ -590,8 +594,8 @@ public class DBConnection {
             return run(function, scriptType, (ProgressListener)null, arguments, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, false, seqNum);
         }
 
-        private Entity run(String function, ProgressListener listener,List<Entity> args, int priority, int parallelism, int fetchSize, boolean clearMemory,long seqNum) throws IOException{
-            return run(function, "function", listener, args, priority, parallelism, fetchSize, clearMemory,seqNum);
+        private Entity run(String function, ProgressListener listener,List<Entity> args, int priority, int parallelism, int fetchSize, boolean clearMemory,long seqNum, boolean compress) throws IOException{
+            return run(function, "function", listener, args, priority, parallelism, fetchSize, clearMemory, "", seqNum, compress);
         }
 
         private Entity run(String script, String scriptType, ProgressListener listener, List<Entity> args, int priority, int parallelism, int fetchSize, boolean clearMemory,long seqNum) throws IOException{
@@ -601,6 +605,10 @@ public class DBConnection {
         //                if (fetchSize > 0)
         //                    out_.writeBytes("__" + String.valueOf(fetchSize
         private Entity run(String script, String scriptType, ProgressListener listener, List<Entity> args, int priority, int parallelism, int fetchSize, boolean clearMemory, String tableName, long seqNum) throws IOException{
+            return run(script, scriptType, listener, args, priority, parallelism, fetchSize, clearMemory, tableName, seqNum, compress_);
+        }
+
+        private Entity run(String script, String scriptType, ProgressListener listener, List<Entity> args, int priority, int parallelism, int fetchSize, boolean clearMemory, String tableName, long seqNum, boolean compress) throws IOException{
             if (!isConnected_)
                 throw new IOException("Couldn't send script/function to the remote host because the connection has been closed");
 
@@ -650,7 +658,7 @@ public class DBConnection {
             try {
                 out_.writeBytes((listener != null ? "API2 " : "API ") + sessionID_ + " ");
                 out_.writeBytes(String.valueOf(AbstractExtendedDataOutputStream.getUTFlength(body.toString(), 0, 0)));
-                int flag = generateRequestFlag(clearMemory);
+                int flag = generateRequestFlag(clearMemory, compress);
                 Map<Property,Object> properties=new HashMap<>();
                 properties.put(Property.flag, flag);
                 properties.put(Property.cancel,1);
@@ -686,7 +694,7 @@ public class DBConnection {
 
                 if (argCount > 0){
                     for (int i = 0; i < args.size(); ++i) {
-                        if (compress_ && args.get(i).isTable()) {
+                        if (compress && args.get(i).isTable()) {
                             args.get(i).writeCompressed(out_); //TODO: which compress method to use
                         } else
                             args.get(i).write(out_);
@@ -1497,6 +1505,16 @@ public class DBConnection {
         }
     }
 
+    public Entity tryRun(String script, int priority, int parallelism, int fetchSize, boolean clearSessionMemory, boolean compress) throws IOException {
+        if (!mutex_.tryLock())
+            return null;
+        try {
+            return run(script, null, priority, parallelism, fetchSize, clearSessionMemory, compress);
+        } finally {
+            mutex_.unlock();
+        }
+    }
+
     public Entity run(String script, String tableName) throws IOException{
         return run(script, (ProgressListener) null, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, false, tableName);
     }
@@ -1551,6 +1569,14 @@ public class DBConnection {
         }
     }
 
+    public Entity run(String script, boolean clearSessionMemory, boolean compress) throws IOException {
+        return run(script, null, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, clearSessionMemory, "", true, compress);
+    }
+
+    public Entity run(String script, ProgressListener listener, int priority, int parallelism, int fetchSize, boolean clearSessionMemory, boolean compress) throws IOException {
+        return run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, "", true, compress);
+    }
+
     public Entity run(String script, boolean clearSessionMemory) throws IOException {
         return run(script, (ProgressListener) null, DEFAULT_PRIORITY, DEFAULT_PARALLELISM,0, clearSessionMemory);
     }
@@ -1560,6 +1586,10 @@ public class DBConnection {
     }
 
     public Entity run(String script, ProgressListener listener, int priority, int parallelism, int fetchSize, boolean clearSessionMemory, String tableName, boolean enableSeqNo) throws IOException{
+        return run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, enableSeqNo, conn_.compress_);
+    }
+
+    public Entity run(String script, ProgressListener listener, int priority, int parallelism, int fetchSize, boolean clearSessionMemory, String tableName, boolean enableSeqNo, boolean compress) throws IOException{
         mutex_.lock();
         try {
             if (!nodes_.isEmpty()) {
@@ -1571,7 +1601,7 @@ public class DBConnection {
 
                 while (!closed_) {
                     try {
-                        return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, currentSeqNo);
+                        return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, currentSeqNo, compress);
                     } catch (IOException e) {
                         if (currentSeqNo > 0)
                             currentSeqNo = -currentSeqNo;
@@ -1595,7 +1625,7 @@ public class DBConnection {
                 }
                 return null;
             } else {
-                return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, 0);
+                return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, 0, compress);
             }
         } finally {
             mutex_.unlock();
@@ -1646,6 +1676,10 @@ public class DBConnection {
         }
     }
 
+    public Entity run(String function, List<Entity> arguments , boolean compress) throws IOException {
+        return run(function, arguments, DEFAULT_PRIORITY, DEFAULT_PARALLELISM, 0, true, null, compress);
+    }
+
     public Entity run(String function, List<Entity> arguments) throws IOException {
         return run(function, arguments, DEFAULT_PRIORITY, DEFAULT_PARALLELISM);
     }
@@ -1673,6 +1707,10 @@ public class DBConnection {
     }
 
     public Entity run(String function, List<Entity> arguments, int priority, int parallelism, int fetchSize, boolean enableSeqNo, ProgressListener listener) throws IOException {
+        return run(function, arguments, priority, parallelism, fetchSize, enableSeqNo, listener, conn_.compress_);
+    }
+
+    public Entity run(String function, List<Entity> arguments, int priority, int parallelism, int fetchSize, boolean enableSeqNo, ProgressListener listener, boolean compress) throws IOException {
         mutex_.lock();
         try {
             if (!nodes_.isEmpty()) {
@@ -1684,7 +1722,7 @@ public class DBConnection {
 
                 while (!closed_) {
                     try {
-                        return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, currentSeqNo);
+                        return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, currentSeqNo, compress);
                     } catch (IOException e) {
                         if (currentSeqNo > 0)
                             currentSeqNo = -currentSeqNo;
@@ -1703,7 +1741,7 @@ public class DBConnection {
                 }
                 return null;
             } else {
-                return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, 0);
+                return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, 0, compress);
             }
         } finally {
             mutex_.unlock();

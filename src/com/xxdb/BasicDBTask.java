@@ -9,6 +9,7 @@ import com.xxdb.data.Entity;
 public class BasicDBTask implements DBTask {
 	private final String script;
 	private final List<Entity> args;
+	private final Boolean runCompress;
 	private volatile DBConnection conn;
 	private volatile Entity result = null;
 	private volatile String errMsg = null;
@@ -21,12 +22,25 @@ public class BasicDBTask implements DBTask {
 	private volatile boolean executionStarted;
 
 	public BasicDBTask(String script, List<Entity> args) {
-		this.script = script;
-		this.args = args;
+		this(script, args, null);
 	}
 
 	public BasicDBTask(String script) {
 		this(script, null);
+	}
+
+	public BasicDBTask(String script, boolean compress) {
+		this(script, null, Boolean.valueOf(compress));
+	}
+
+	public BasicDBTask(String script, List<Entity> args, boolean compress) {
+		this(script, args, Boolean.valueOf(compress));
+	}
+
+	private BasicDBTask(String script, List<Entity> args, Boolean compress) {
+		this.runCompress = compress;
+		this.script = script;
+		this.args = args;
 	}
 
 	@Override
@@ -35,10 +49,16 @@ public class BasicDBTask implements DBTask {
 		String taskError = null;
 		boolean successful = false;
 		try {
-			if (args != null)
-				taskResult = conn.run(script, args);
-			else
-				taskResult = conn.run(script);
+			if (runCompress == null) {
+				if (args != null)
+					taskResult = conn.run(script, args);
+				else
+					taskResult = conn.run(script);
+			} else if (args != null) {
+				taskResult = conn.run(script, args, runCompress);
+			} else {
+				taskResult = conn.run(script, false, runCompress);
+			}
 			successful = true;
 		} catch (Exception t) {
 			taskError = t.getMessage();
