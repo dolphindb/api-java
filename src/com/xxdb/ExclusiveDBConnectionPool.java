@@ -2,6 +2,7 @@ package com.xxdb;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import com.xxdb.data.BasicStringVector;
@@ -90,8 +91,9 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 							break;
 						}
 						try {
-							task.setDBConnection(conn_);
-							task.call();
+							if (((BasicDBTask)task).startTaskIfPending(conn_)) {
+								task.call();
+							}
 						} catch (InterruptedException e) {
 							break;
 						} catch (Exception e) {
@@ -99,13 +101,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 						} finally {
 							active_ = false;
 						}
-						((BasicDBTask)task).finish();
-						synchronized (finishedTasklock_) {
-							finishedTaskCount_++;
-						}
-					}
-					synchronized (finishedTasklock_) {
-						finishedTasklock_.notify();
+						finishTask(task);
 					}
 				}
 			} finally {
@@ -149,8 +145,9 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 					}
 					boolean shouldFinish = true;
 					try {
-						task.setDBConnection(conn_);
-						task.call();
+						if (((BasicDBTask)task).startTaskIfPending(conn_)) {
+							task.call();
+						}
 					} catch (InterruptedException e) {
 						shouldFinish = false;
 						workThread_.interrupt();
@@ -163,11 +160,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 						}
 						active_ = false;
 						if (shouldFinish) {
-							((BasicDBTask)task).finish();
-							synchronized (finishedTasklock_) {
-								finishedTaskCount_++;
-								finishedTasklock_.notifyAll();
-							}
+							finishTask(task);
 						}
 					}
 				}
@@ -214,7 +207,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 	public void execute(List<DBTask> tasks) {
 		if (!dynamicPool_) {
 			synchronized (taskLists_) {
-				tasksCount_ += tasks.size();
+				addTaskCount(tasks.size());
 				taskLists_.addAll(tasks);
 				taskLists_.notifyAll();
 			}
@@ -225,7 +218,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 		}
 		int demand;
 		synchronized (taskLists_) {
-			tasksCount_ += tasks.size();
+			addTaskCount(tasks.size());
 			taskLists_.addAll(tasks);
 			demand = taskLists_.size() + runningTaskCount_;
 			taskLists_.notifyAll();
@@ -246,16 +239,17 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 	public void execute(DBTask task, int timeOut) {
 		if (!dynamicPool_) {
 			synchronized (taskLists_){
-				tasksCount_++;
+				addTaskCount(1);
 				taskLists_.add(task);
 				taskLists_.notify();
 			}
 			((BasicDBTask)task).waitFor(timeOut);
+			removeCancelledTask(task);
 			return;
 		}
 		int demand;
 		synchronized (taskLists_){
-			tasksCount_++;
+			addTaskCount(1);
 			taskLists_.add(task);
 			demand = taskLists_.size() + runningTaskCount_;
 			taskLists_.notify();
@@ -265,6 +259,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 			taskLists_.notifyAll();
 		}
 		((BasicDBTask)task).waitFor(timeOut);
+		removeCancelledTask(task);
 	}
 
 	public void waitForThreadCompletion() {
@@ -524,6 +519,39 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 	private void removeWorker(AsyncWorker worker) {
 		synchronized (workersLock_) {
 			workers_.remove(worker);
+		}
+	}
+
+	private void addTaskCount(int count) {
+		synchronized (finishedTasklock_) {
+			tasksCount_ += count;
+		}
+	}
+
+	private void finishTask(DBTask task) {
+		((BasicDBTask)task).finish();
+		synchronized (finishedTasklock_) {
+			finishedTaskCount_++;
+			finishedTasklock_.notifyAll();
+		}
+	}
+
+	private void removeCancelledTask(DBTask task) {
+		if (!((BasicDBTask)task).isCancelledBeforeExecution()) {
+			return;
+		}
+		boolean removed = false;
+		synchronized (taskLists_) {
+			for (Iterator<DBTask> tasks = taskLists_.iterator(); tasks.hasNext();) {
+				if (tasks.next() == task) {
+					tasks.remove();
+					removed = true;
+					break;
+				}
+			}
+		}
+		if (removed) {
+			finishTask(task);
 		}
 	}
 }

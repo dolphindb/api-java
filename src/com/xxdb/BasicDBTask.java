@@ -12,10 +12,10 @@ public class BasicDBTask implements DBTask {
 	private List<Entity> args;
 	private DBConnection conn;
 	private Entity result = null;
-	private String errMsg = null;
-	private TaskStatus status = TaskStatus.PENDING;
+	private volatile String errMsg = null;
+	private volatile TaskStatus status = TaskStatus.PENDING;
 	private CountDownLatch latch;
-	private int timeOut = -1;
+	private boolean started = false;
 
 	public BasicDBTask(String script, List<Entity> args) {
 		this.script = script;
@@ -29,23 +29,28 @@ public class BasicDBTask implements DBTask {
 
 	@Override
 	public Entity call() {
+		synchronized (this) {
+			if (status != TaskStatus.PENDING) {
+				return result;
+			}
+			started = true;
+		}
 		try {
 			if (args != null)
 				result = conn.run(script, args);
 			else
 				result = conn.run(script);
-			errMsg = null;
 			synchronized (this) {
 				status = TaskStatus.SUCCESS;
 			}
 		} catch (Exception t) {
 			synchronized (this) {
+				result = null;
+				errMsg = errMsg == null ? t.getMessage() : t.getMessage() + "; " + errMsg;
 				status = TaskStatus.FAILED;
 			}
-			result = null;
-			errMsg = t.getMessage();
 		} finally {
-			latch.countDown();
+			finish();
 		}
 		return result;
 	}
@@ -89,17 +94,7 @@ public class BasicDBTask implements DBTask {
 			if (timeOut > 0) {
 				boolean completed = latch.await(timeOut, TimeUnit.MILLISECONDS);
 				if (!completed) {
-					synchronized (this) {
-						if (status == TaskStatus.PENDING) {
-							DBConnection connection = new DBConnection();
-							connection.connect(conn.getHostName(), conn.getPort(), conn.getUserId(), conn.getPwd());
-							String sessionId = connection.getSessionID();
-							BasicStringVector bs = (BasicStringVector) connection.run("exec rootJobId from getConsoleJobs() where sessionId = " + sessionId);
-							List<Entity> arguments = new ArrayList<>();
-							arguments.add(bs);
-							connection.run("cancelConsoleJob", arguments);
-						}
-					}
+					cancelAfterTimeout(timeOut);
 				}
 			} else {
 				latch.await();
@@ -107,6 +102,54 @@ public class BasicDBTask implements DBTask {
 		} catch (Exception e) {
 			e.printStackTrace();
 		}
+	}
+
+	synchronized boolean startTaskIfPending(DBConnection connection) {
+		if (status != TaskStatus.PENDING || started) {
+			return false;
+		}
+		setDBConnection(connection);
+		started = true;
+		return true;
+	}
+
+	synchronized boolean isCancelledBeforeExecution() {
+		return !started && status == TaskStatus.FAILED;
+	}
+
+	private synchronized void cancelAfterTimeout(int timeOut) {
+		if (status != TaskStatus.PENDING) {
+			return;
+		}
+		if (!started) {
+			errMsg = "Timed out after " + timeOut + " ms waiting for completion; task cancelled before execution.";
+			status = TaskStatus.FAILED;
+			latch.countDown();
+			return;
+		}
+		DBConnection connection = null;
+		try {
+			connection = createCancellationConnection();
+			connection.connect(conn.getHostName(), conn.getPort(), conn.getUserId(), conn.getPwd());
+			String sessionId = conn.getSessionID();
+			BasicStringVector bs = (BasicStringVector) connection.run(
+					"exec rootJobId from getConsoleJobs() where sessionId = " + sessionId);
+			List<Entity> arguments = new ArrayList<>();
+			arguments.add(bs);
+			connection.run("cancelConsoleJob", arguments);
+		} catch (Exception e) {
+			String message = "Cancellation failed: "
+					+ (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+			errMsg = errMsg == null ? message : errMsg + "; " + message;
+		} finally {
+			if (connection != null) {
+				connection.close();
+			}
+		}
+	}
+
+	DBConnection createCancellationConnection() {
+		return new DBConnection(false, false, false, false, true);
 	}
 
 	public void finish() {
