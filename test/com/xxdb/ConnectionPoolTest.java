@@ -2559,5 +2559,34 @@ public class ConnectionPoolTest {
         assertEquals(5,pool.getIdleConnectionsCount());
         pool.shutdown();
     }
+
+    private long poolRunCost(boolean compress, boolean runCompress, int rows) throws Exception {
+        ExclusiveDBConnectionPool pool = new ExclusiveDBConnectionPool(
+                HOST, PORT, "admin", "123456", 3,
+                false, false, null, null, compress, false, false);
+
+        String script = String.format("table(take(1.0, %d) as x, take(2024.01.01, %d) as d)", rows, rows);
+        pool.execute(new BasicDBTask(script));
+        // 取多次最小值，抗 GC 与网络抖动
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 5; r++) {
+            long t0 = System.nanoTime();
+            pool.execute(new BasicDBTask(script,runCompress));
+            best = Math.min(best, System.nanoTime() - t0);
+        }
+        System.out.println("compress=" + compress + "," + "runCompress=" + runCompress + ", cost=" + best / 1_000_000 + " ms");
+        pool.shutdown();
+        return best;
+    }
+
+    @Test
+    public void Test_DBConnectionPool_Compress() throws Exception {
+        long best1 = poolRunCost(false,false, 5_000_000);
+        long best2 = poolRunCost(false,true, 5_000_000);
+        long best3 = poolRunCost(true,false, 5_000_000);
+        long best4 = poolRunCost(true,true, 5_000_000);
+        assertEquals(true,best1 > best2);
+        assertEquals(true,best3 > best4);
+    }
 }
 
