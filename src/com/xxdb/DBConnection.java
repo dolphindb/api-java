@@ -56,6 +56,10 @@ public class DBConnection {
     private int[] serverVersion_;
     private boolean isReverseStreaming_ = false;
     private int tryReconnectNums = -1;
+    private int entryMode_ = HaFailoverOrder.MODE_UNKNOWN;
+    private boolean roleOrder_ = false;
+    private final List<Node> failoverPass_ = new ArrayList<>();
+    private int failoverPassIndex_ = 0;
 
     private static final Logger log = LoggerFactory.getLogger(DBConnection.class);
 
@@ -80,6 +84,7 @@ public class DBConnection {
         private String hostName;
         private int port;
         private double load = -1.0;
+        private int mode = HaFailoverOrder.MODE_UNKNOWN;
 
         public Node(){
             this.load = -1.0;
@@ -1101,6 +1106,8 @@ public class DBConnection {
             else
                 this.tryReconnectNums = tryReconnectNums;
 
+            resetHaFailoverOrder();
+
             if (this.loadBalance_ && !this.enableHighAvailability_)
                 throw new RuntimeException("Cannot only enable loadbalance but not enable highAvailablity.");
 
@@ -1203,13 +1210,9 @@ public class DBConnection {
                 if (bt!=null) {
                     if (!loadBalance_) {
                         if (highAvailabilitySites == null) {
-                            BasicStringVector colHost = (BasicStringVector) bt.getColumn("host");
-                            BasicIntVector colPort = (BasicIntVector) bt.getColumn("port");
-                            for (int i = 0; i < colHost.rows(); i++) {
-                                Node curNode = new Node(colHost.getString(i), colPort.getInt(i));
-                                if (!(curNode.hostName.equals(hostName) && curNode.port == port))
-                                    nodes_.add(curNode);
-                            }
+                            // mode 0/4 only. state is ignored: nodes_ is built once per connect,
+                            // so a node down at startup must stay eligible after it recovers.
+                            applyDiscoveredHaNodes(bt, hostName, port);
                         }
                     } else {
                         // enable loadBalance
@@ -1302,7 +1305,98 @@ public class DBConnection {
         }
     }
 
+    private void resetHaFailoverOrder() {
+        entryMode_ = HaFailoverOrder.MODE_UNKNOWN;
+        roleOrder_ = false;
+        failoverPass_.clear();
+        failoverPassIndex_ = 0;
+    }
+
+    private void applyDiscoveredHaNodes(BasicTable bt, String entryHost, int entryPort) {
+        BasicIntVector modeCol = (BasicIntVector) bt.getColumn("mode");
+        BasicStringVector colHost = (BasicStringVector) bt.getColumn("host");
+        BasicIntVector colPort = (BasicIntVector) bt.getColumn("port");
+        List<HaFailoverOrder.Candidate> rows = new ArrayList<>();
+        int rowCount = colHost.rows();
+        for (int i = 0; i < rowCount; i++) {
+            rows.add(new HaFailoverOrder.Candidate(colHost.getString(i), colPort.getInt(i), modeCol.getInt(i)));
+        }
+        List<HaFailoverOrder.Candidate> existing = new ArrayList<>();
+        for (Node node : nodes_) {
+            existing.add(new HaFailoverOrder.Candidate(node.hostName, node.port, node.mode));
+        }
+        HaFailoverOrder.Selection selection = HaFailoverOrder.discover(existing, rows, entryHost, entryPort);
+        nodes_.clear();
+        int dataCount = 0;
+        int computeCount = 0;
+        for (HaFailoverOrder.Candidate candidate : selection.nodes) {
+            Node node = new Node(candidate.host, candidate.port);
+            node.mode = candidate.mode;
+            nodes_.add(node);
+            if (candidate.mode == HaFailoverOrder.MODE_DATA)
+                dataCount++;
+            else if (candidate.mode == HaFailoverOrder.MODE_COMPUTE)
+                computeCount++;
+        }
+        entryMode_ = selection.entryMode;
+        roleOrder_ = selection.roleOrder;
+        failoverPass_.clear();
+        failoverPassIndex_ = 0;
+        log.info("HA failover nodes: data=" + dataCount + ", compute=" + computeCount
+                + ", skipped=" + selection.skipped + ", entryMode=" + entryMode_);
+    }
+
+    private Node pollRoleOrderNode(Node hinted) {
+        Node pick = pollNextFailoverNode();
+        if (pick == null)
+            return null;
+        if (!sameEndpoint(pick, hinted))
+            return pick;
+        Node next = pollNextFailoverNode();
+        if (next != null && sameEndpoint(next, hinted))
+            return null;
+        return next;
+    }
+
+    private Node pollNextFailoverNode() {
+        if (failoverPassIndex_ >= failoverPass_.size()) {
+            refillFailoverPass();
+            if (failoverPass_.isEmpty())
+                return null;
+        }
+        return failoverPass_.get(failoverPassIndex_++);
+    }
+
+    private void refillFailoverPass() {
+        List<HaFailoverOrder.Candidate> candidates = new ArrayList<>();
+        for (Node node : nodes_) {
+            candidates.add(new HaFailoverOrder.Candidate(node.hostName, node.port, node.mode));
+        }
+        List<HaFailoverOrder.Candidate> pass = HaFailoverOrder.onePass(
+                HaFailoverOrder.tiers(candidates, entryMode_), nodeRandom_);
+        failoverPass_.clear();
+        failoverPassIndex_ = 0;
+        for (HaFailoverOrder.Candidate candidate : pass) {
+            for (Node node : nodes_) {
+                if (node.hostName != null && node.hostName.equals(candidate.host) && node.port == candidate.port) {
+                    failoverPass_.add(node);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean sameEndpoint(Node left, Node right) {
+        if (left == null || right == null || left.hostName == null || right.hostName == null)
+            return false;
+        return left.hostName.equals(right.hostName) && left.port == right.port;
+    }
+
     public void switchDataNode(Node node) throws IOException{
+        if (roleOrder_) {
+            failoverPass_.clear();
+            failoverPassIndex_ = 0;
+        }
         int attempt = 0;
         boolean isConnected = false;
         do {
@@ -1324,10 +1418,16 @@ public class DBConnection {
                 throw new RuntimeException("Connect to " + node.hostName + ":" + node.port + " failed.");
             }
 
-            int index = nodeRandom_.nextInt(nodes_.size());
-            if (!ifReconnectSingleNodeTry && connectNode(nodes_.get(index))) {
+            Node pick = null;
+            if (!ifReconnectSingleNodeTry) {
+                if (roleOrder_)
+                    pick = pollRoleOrderNode(node);
+                else
+                    pick = nodes_.get(nodeRandom_.nextInt(nodes_.size()));
+            }
+            if (pick != null && connectNode(pick)) {
                 if (nodes_.size() > 1)
-                    log.info("Switch to node: " + nodes_.get(index).hostName + ":" + nodes_.get(index).port + " successfully.");
+                    log.info("Switch to node: " + pick.hostName + ":" + pick.port + " successfully.");
                 isConnected = true;
                 break;
             }
