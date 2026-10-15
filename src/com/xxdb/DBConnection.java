@@ -1203,9 +1203,15 @@ public class DBConnection {
                 if (bt!=null) {
                     if (!loadBalance_) {
                         if (highAvailabilitySites == null) {
+                            // mode 0 (datanode) and 4 (computenode) only. The entry address is
+                            // already in nodes_, so a matching standalone row is left in place.
+                            BasicIntVector modeCol = (BasicIntVector) bt.getColumn("mode");
                             BasicStringVector colHost = (BasicStringVector) bt.getColumn("host");
                             BasicIntVector colPort = (BasicIntVector) bt.getColumn("port");
                             for (int i = 0; i < colHost.rows(); i++) {
+                                int mode = modeCol.getInt(i);
+                                if (mode != 0 && mode != 4)
+                                    continue;
                                 Node curNode = new Node(colHost.getString(i), colPort.getInt(i));
                                 if (!(curNode.hostName.equals(hostName) && curNode.port == port))
                                     nodes_.add(curNode);
