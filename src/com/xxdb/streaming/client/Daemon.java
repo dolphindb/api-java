@@ -121,6 +121,13 @@ class Daemon implements Runnable {
         public void setRunningThread(Thread runningThread){
             pThread = runningThread;
         }
+        private void reconnectTopic(String topic) {
+            try {
+                dispatcher.tryReconnect(topic);
+            } catch (RuntimeException ex) {
+                log.error("Reconnect failed for topic " + topic, ex);
+            }
+        }
         @Override
         public void run() {
             while (!pThread.isInterrupted()) {
@@ -133,7 +140,7 @@ class Daemon implements Runnable {
                             String lastTopic = "";
                             for (String topic : dispatcher.getAllTopicsBySite(site)) {
                                 log.info("try to reconnect topic " + topic);
-                                dispatcher.tryReconnect(topic);
+                                reconnectTopic(topic);
                                 lastTopic = topic;
                             }
                             dispatcher.setNeedReconnect(lastTopic, 2);
@@ -145,7 +152,7 @@ class Daemon implements Runnable {
                                 dispatcher.activeCloseConnection(s);
                                 for (String topic : dispatcher.getAllTopicsBySite(site)) {
                                     log.info("try to reconnect topic " + topic);
-                                    dispatcher.tryReconnect(topic);
+                                    reconnectTopic(topic);
                                 }
                                 dispatcher.setReconnectTimestamp(site, System.currentTimeMillis());
                             }
@@ -154,7 +161,7 @@ class Daemon implements Runnable {
                     Set<String> waitReconnectTopic = dispatcher.getAllReconnectTopic();
                     synchronized (waitReconnectTopic) {
                         for (String topic : waitReconnectTopic) {
-                            dispatcher.tryReconnect(topic);
+                            reconnectTopic(topic);
                         }
                     }
 
@@ -175,7 +182,7 @@ class Daemon implements Runnable {
                                 if (System.currentTimeMillis() - AbstractClient.lastExceptionTopicTimeMap.get(topic) <= AbstractClient.resubscribeInterval)
                                     continue;
 
-                                dispatcher.tryReconnect(topic);
+                                reconnectTopic(topic);
                             }
                         } else {
                             Site s = dispatcher.getSiteByName(site);
@@ -185,7 +192,7 @@ class Daemon implements Runnable {
                                 if (System.currentTimeMillis() - AbstractClient.lastExceptionTopicTimeMap.get(topic) <= AbstractClient.resubscribeInterval)
                                     continue;
 
-                                dispatcher.tryReconnect(topic);
+                                reconnectTopic(topic);
                                 dispatcher.setReconnectTimestamp(site, System.currentTimeMillis());
                             }
                         }

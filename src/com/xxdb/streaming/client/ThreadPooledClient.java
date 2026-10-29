@@ -118,12 +118,14 @@ public class ThreadPooledClient extends AbstractClient {
     }
 
     protected boolean doReconnect(Site site) {
+        if (site == null)
+            return false;
         if (!AbstractClient.ifUseBackupSite) {
-            // not enable backupSite, use original logic
-            threadPool.shutdownNow();
             try {
                 Thread.sleep(1000);
-                subscribe(site.host, site.port, site.tableName, site.actionName, site.handler, site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic, site.userName, site.passWord);
+                subscribeInternal(site.host, site.port, site.tableName, site.actionName, site.handler,
+                        site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic,
+                        site.userName, site.passWord, site.msgAstable, false);
                 log.info("Successfully reconnected and subscribed " + site.host + ":" + site.port + "/" + site.tableName + site.actionName);
                 return true;
             } catch (Exception ex) {
@@ -331,12 +333,14 @@ public class ThreadPooledClient extends AbstractClient {
 
     @Override
     protected void unsubscribeInternal(String host, int port, String tableName, String actionName) throws IOException {
+        String requestedHost = host;
+        int requestedPort = port;
         String originalFullTableName = host + ":" + port + "/" + tableName + "/" + actionName;
         log.debug("Starting unsubscribe process for " + originalFullTableName);
 
         if (!ifUseBackupSite) {
             // original logic:
-            DBConnection dbConn = new DBConnection();
+            DBConnection dbConn = createControlDBConnection();
 
             if (!haStreamTableInfo.isEmpty()) {
                 synchronized (haStreamTableInfo) {
@@ -364,12 +368,9 @@ public class ThreadPooledClient extends AbstractClient {
             String user = usr.get(0);
             String pwd = usr.get(1);
             log.debug("Connecting to server " + host + ":" + port + " to send unsubscribe signal for " + originalFullTableName);
-            if (!user.equals(""))
-                dbConn.connect(host, port, user, pwd);
-            else
-                dbConn.connect(host, port);
-            log.debug("Connected to server " + host + ":" + port + " successfully");
             try {
+                connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
+                log.debug("Connected to server " + host + ":" + port + " successfully");
                 // Get topic and mark sites as closed BEFORE sending stopPublishTable
                 // This prevents MessageParser from triggering reconnect when it receives EOF
                 String topic;
@@ -408,6 +409,8 @@ public class ThreadPooledClient extends AbstractClient {
                     log.debug("Queue removed from queueManager for topic: " + topic);
                 }
 
+                clearSubscriptionTracking(topic);
+
                 log.debug("Successfully unsubscribed table " + fullTableName);
             } catch (Exception ex) {
                 log.error("Error occurred during unsubscribe for " + originalFullTableName, ex);
@@ -419,6 +422,7 @@ public class ThreadPooledClient extends AbstractClient {
                 String topicStr = host + ":" + port + "/" + tableName + "/" + actionName;
                 synchronized (queueHandlers){
                     queueHandlers.remove(topicStr);
+                    queueHandlers.remove(requestedHost + ":" + requestedPort + "/" + tableName + "/" + actionName);
                 }
                 log.debug("Unsubscribe process completed for " + originalFullTableName);
             }
@@ -429,7 +433,7 @@ public class ThreadPooledClient extends AbstractClient {
             int originPort = port;
 
             synchronized (this) {
-                DBConnection dbConn = new DBConnection();
+                DBConnection dbConn = createControlDBConnection();
                 if (!currentSiteIndexMap.isEmpty()) {
                     String topic = tableNameToTrueTopic.get( host + ":" + port + "/" + tableName + "/" + actionName);
                     Integer currentSiteIndex = currentSiteIndexMap.get(topic);
@@ -466,14 +470,9 @@ public class ThreadPooledClient extends AbstractClient {
                 String pwd = usr.get(1);
 
                 log.debug("Connecting to server " + host + ":" + port + " to send unsubscribe signal (backupSite mode) for " + originalFullTableName);
-                if (!user.equals(""))
-                    dbConn.connect(host, port, user, pwd);
-                else
-                    dbConn.connect(host, port);
-
-                log.debug("Connected to server " + host + ":" + port + " successfully (backupSite mode)");
-
                 try {
+                    connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
+                    log.debug("Connected to server " + host + ":" + port + " successfully (backupSite mode)");
                     // Get topic and mark sites as closed BEFORE sending stopPublishTable
                     // This prevents MessageParser from triggering reconnect when it receives EOF
                     String topic;
@@ -508,6 +507,13 @@ public class ThreadPooledClient extends AbstractClient {
                     queueManager.removeQueue(topic);
                     log.debug("Queue removed from queueManager for topic: " + topic);
 
+                    clearSubscriptionTracking(topic);
+                    log.debug("Successfully unsubscribed table " + fullTableName);
+                } catch (Exception ex) {
+                    log.error("Error occurred during unsubscribe (backupSite mode) for " + originalFullTableName, ex);
+                    throw ex;
+                } finally {
+                    dbConn.close();
                     // init backupSites related params.
                     if (AbstractClient.ifUseBackupSite) {
                         log.debug("Resetting backupSite related parameters");
@@ -515,12 +521,6 @@ public class ThreadPooledClient extends AbstractClient {
                         AbstractClient.subOnce = false;
                         AbstractClient.resubscribeInterval = 100;
                     }
-                    log.debug("Successfully unsubscribed table " + fullTableName);
-                } catch (Exception ex) {
-                    log.error("Error occurred during unsubscribe (backupSite mode) for " + originalFullTableName, ex);
-                    throw ex;
-                } finally {
-                    dbConn.close();
                     log.debug("DBConnection closed (backupSite mode) for " + originalFullTableName);
 
                     String topicStr = originHost + ":" + originPort + "/" + tableName + "/" + actionName;

@@ -1431,7 +1431,7 @@ public class DBConnection {
                 log.info("New leader is " + node.hostName + ":" + node.port);
                 return ExceptionType.ET_NEWLEADER;
             }
-        }else if (msg.contains("<DataNodeNotAvail>") || msg.contains("<DataNodeNotReady>") || msg.contains("Public key is not initialized yet")){
+        }else if (ServerExceptionUtils.isUnknownLeader(msg) || msg.contains("<DataNodeNotAvail>") || msg.contains("<DataNodeNotReady>") || msg.contains("Public key is not initialized yet")){
             node.hostName = "";
             node.port = 0;
             return ExceptionType.ET_NODENOTAVAIL;
@@ -1769,6 +1769,8 @@ public class DBConnection {
             List<Entity> objs = new ArrayList<>();
             if (!nodes_.isEmpty()){
                 while (!closed_){
+                    keys.clear();
+                    objs.clear();
                     try {
                         for (String key : variableObjectMap.keySet()){
                             if (variableObjectMap.size() == 1){

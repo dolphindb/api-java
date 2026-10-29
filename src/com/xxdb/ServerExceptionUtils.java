@@ -11,6 +11,10 @@ public class ServerExceptionUtils {
         return exMsg.indexOf("<NotLeader>") >= 0;
     }
 
+    public static boolean isUnknownLeader(String exMsg) {
+        return exMsg != null && exMsg.contains("<UnknownLeader>");
+    }
+
     public static boolean isDataNodeNotAvailable(String exMsg) {
         if (exMsg == null)
             return false;

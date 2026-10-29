@@ -154,18 +154,13 @@ public class ThreadedClient extends AbstractClient {
 
     @Override
     protected boolean doReconnect(Site site) {
+        if (site == null)
+            return false;
         if (!AbstractClient.ifUseBackupSite) {
-            // not enable backupSite, use original logic
-            String topicStr = site.host + ":" + site.port + "/" + site.tableName + "/" + site.actionName;
-            Thread handlerLopper = null;
-            synchronized (handlerLoppers) {
-                if (!handlerLoppers.containsKey(topicStr))
-                    throw new RuntimeException("Subscribe thread is not started");
-                handlerLopper = handlerLoppers.get(topicStr);
-            }
-            handlerLopper.interrupt();
             try {
-                subscribe(site.host, site.port, site.tableName, site.actionName, site.handler, site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic, site.userName, site.passWord);
+                subscribeInternal(site.host, site.port, site.tableName, site.actionName, site.handler,
+                        site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic,
+                        site.userName, site.passWord, site.msgAstable, false);
                 Date d = new Date();
                 DateFormat df = new SimpleDateFormat("yyyy/MM/dd HH:mm:ss");
                 log.info(df.format(d) + " Successfully reconnected and subscribed " + site.host + ":" + site.port + "/" + site.tableName + "/" + site.actionName);
@@ -601,9 +596,11 @@ public class ThreadedClient extends AbstractClient {
 
     @Override
     protected void unsubscribeInternal(String host, int port, String tableName, String actionName) throws IOException {
+        String requestedHost = host;
+        int requestedPort = port;
         if (!AbstractClient.ifUseBackupSite) {
             // original logic
-            DBConnection dbConn = new DBConnection();
+            DBConnection dbConn = createControlDBConnection();
 
             if (!haStreamTableInfo.isEmpty()) {
                 synchronized (haStreamTableInfo) {
@@ -629,11 +626,8 @@ public class ThreadedClient extends AbstractClient {
             List<String> usr = users.get(tp);
             String user = usr.get(0);
             String pwd = usr.get(1);
-            if (!user.equals(""))
-                dbConn.connect(host, port, user, pwd);
-            else
-                dbConn.connect(host, port);
             try {
+                connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
                 String localIP = this.listeningHost;
                 if(localIP.equals(""))
                     localIP = dbConn.getLocalAddress().getHostAddress();
@@ -659,17 +653,20 @@ public class ThreadedClient extends AbstractClient {
                 synchronized (queueManager) {
                     queueManager.removeQueue(topic);
                 }
+                clearSubscriptionTracking(topic);
                 log.info("Successfully unsubscribed table " + fullTableName);
             } catch (Exception ex) {
                 throw ex;
             } finally {
                 dbConn.close();
                 String topicStr = host + ":" + port + "/" + tableName + "/" + actionName;
-                HandlerLopper handlerLopper = null;
+                String requestedKey = requestedHost + ":" + requestedPort + "/" + tableName + "/" + actionName;
                 synchronized (handlerLoppers) {
-                    handlerLopper = handlerLoppers.get(topicStr);
-                    handlerLoppers.remove(topicStr);
-                    handlerLopper.interrupt();
+                    HandlerLopper handlerLopper = handlerLoppers.remove(topicStr);
+                    if (handlerLopper == null)
+                        handlerLopper = handlerLoppers.remove(requestedKey);
+                    if (handlerLopper != null)
+                        handlerLopper.interrupt();
                 }
             }
         } else {
@@ -678,7 +675,7 @@ public class ThreadedClient extends AbstractClient {
             int originPort = port;
 
             synchronized (this) {
-                DBConnection dbConn = new DBConnection();
+                DBConnection dbConn = createControlDBConnection();
 
                 if (!currentSiteIndexMap.isEmpty()) {
                     Integer currentSiteIndex = currentSiteIndexMap.get(lastSuccessSubscribeTopic);
@@ -711,11 +708,8 @@ public class ThreadedClient extends AbstractClient {
                 List<String> usr = users.get(tp);
                 String user = usr.get(0);
                 String pwd = usr.get(1);
-                if (!user.equals(""))
-                    dbConn.connect(host, port, user, pwd);
-                else
-                    dbConn.connect(host, port);
                 try {
+                    connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
                     String localIP = this.listeningHost;
                     if(localIP.equals(""))
                         localIP = dbConn.getLocalAddress().getHostAddress();
@@ -738,22 +732,22 @@ public class ThreadedClient extends AbstractClient {
 
                     queueManager.removeQueue(lastBackupSiteTopic);
 
+                    clearSubscriptionTracking(topic);
+                    log.info("Successfully unsubscribed table " + fullTableName);
+                } catch (Exception ex) {
+                    throw ex;
+                } finally {
+                    dbConn.close();
                     // init backupSites related params.
                     if (AbstractClient.ifUseBackupSite) {
                         AbstractClient.ifUseBackupSite = false;
                         AbstractClient.subOnce = false;
                         AbstractClient.resubscribeInterval = 100;
                     }
-                    log.info("Successfully unsubscribed table " + fullTableName);
-                } catch (Exception ex) {
-                    throw ex;
-                } finally {
-                    dbConn.close();
                     String topicStr = originHost + ":" + originPort + "/" + tableName + "/" + actionName;
-                    HandlerLopper handlerLopper = null;
-                    handlerLopper = handlerLoppers.get(topicStr);
-                    handlerLoppers.remove(topicStr);
-                    handlerLopper.interrupt();
+                    HandlerLopper handlerLopper = handlerLoppers.remove(topicStr);
+                    if (handlerLopper != null)
+                        handlerLopper.interrupt();
                 }
             }
         }
