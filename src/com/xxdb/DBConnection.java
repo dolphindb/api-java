@@ -7,7 +7,6 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.regex.Pattern;
 import com.xxdb.comm.SqlStdEnum;
 import com.xxdb.data.*;
 import com.xxdb.data.Vector;
@@ -1135,19 +1134,19 @@ public class DBConnection {
                                 attempt ++;
                                 // System.out.println("Current init connect node: " + one.hostName + ":" + one.port);
                                 if (connectNode(one)) {
-                                    connectedNode = one;
+                                    conn_.getNode(connectedNode);
                                     break;
                                 }
 
                                 try {
                                     Thread.sleep(100);
-                                } catch (Exception e){
-                                    e.printStackTrace();
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
                                     return false;
                                 }
                             }
 
-                            if (attempt == totalConnectAttemptNums) {
+                            if (!conn_.isConnected() && attempt == totalConnectAttemptNums) {
                                 log.error("Connect failed after " + tryReconnectNums + " reconnect attempts for every node in high availability sites.");
                                 return false;
                             }
@@ -1155,14 +1154,14 @@ public class DBConnection {
                             // infinite try to connect.
                             for (Node one : nodes_) {
                                 if (connectNode(one)) {
-                                    connectedNode = one;
+                                    conn_.getNode(connectedNode);
                                     break;
                                 }
 
                                 try {
                                     Thread.sleep(100);
-                                } catch (Exception e){
-                                    e.printStackTrace();
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
                                     return false;
                                 }
                             }
@@ -1325,7 +1324,7 @@ public class DBConnection {
             if (Utils.isNotEmpty(node.hostName)) {
                 if (connectNode(node)) {
                     if (nodes_.size() > 1)
-                        log.info("Switch to node: " + node.hostName + ":" + node.port + " successfully.");
+                        log.info("Switch to node: " + conn_.hostName_ + ":" + conn_.port_ + " successfully.");
                     isConnected = true;
                     break;
                 }
@@ -1341,7 +1340,7 @@ public class DBConnection {
             int index = nodeRandom_.nextInt(nodes_.size());
             if (!ifReconnectSingleNodeTry && connectNode(nodes_.get(index))) {
                 if (nodes_.size() > 1)
-                    log.info("Switch to node: " + nodes_.get(index).hostName + ":" + nodes_.get(index).port + " successfully.");
+                    log.info("Switch to node: " + conn_.hostName_ + ":" + conn_.port_ + " successfully.");
                 isConnected = true;
                 break;
             }
@@ -1366,47 +1365,61 @@ public class DBConnection {
 
     public boolean connectNode(Node node) throws IOException {
         log.info("Connect to " + node.hostName + ":" + node.port + ".");
+        Node target = new Node(node.hostName, node.port);
+        int leaderRedirects = 0;
+        conn_.close();
         while (!closed_){
+            boolean nodeReady = false;
             try {
-                boolean connected = conn_.connect(node.hostName, node.port, uid_, pwd_, connTimeout_, connectTimeout_, readTimeout_);
+                boolean connected = conn_.connect(target.hostName, target.port, uid_, pwd_, connTimeout_, connectTimeout_, readTimeout_);
                 if (!connected) {
                     return false;
                 }
 
-                boolean nodeInited;
                 try {
-                    nodeInited = ((BasicBoolean) conn_.run("isNodeInitialized", new ArrayList<>(), 0)).getBoolean();
+                    nodeReady = ((BasicBoolean) conn_.run("isNodeInitialized", new ArrayList<>(), 0)).getBoolean();
                 } catch (Exception e) {
                     log.warn("Server does not support the initialization check. Please upgrade to a newer version.");
-                    nodeInited = true;
+                    nodeReady = true;
                 }
 
-                return nodeInited;
+                return nodeReady;
             } catch (Exception e) {
                 if (isConnected()){
                     Node tmpNode = new Node();
-                    tmpNode.hostName = node.hostName;
-                    tmpNode.port = node.port;
+                    tmpNode.hostName = target.hostName;
+                    tmpNode.port = target.port;
                     ExceptionType type = parseException(e.getMessage(), tmpNode);
                     if (type != ExceptionType.ET_NEWLEADER){
-                        if (type == ExceptionType.ET_IGNORE)
+                        if (type == ExceptionType.ET_IGNORE) {
+                            nodeReady = true;
                             return true;
-                        else if (type == ExceptionType.ET_NODENOTAVAIL)
+                        } else if (type == ExceptionType.ET_NODENOTAVAIL)
                             return false;
                         else
                             throw e;
+                    } else if (tryReconnectNums > 0 && ++leaderRedirects > tryReconnectNums) {
+                        return false;
+                    } else {
+                        target.hostName = tmpNode.hostName;
+                        target.port = tmpNode.port;
                     }
                 } else {
                     if (Objects.nonNull(e.getMessage()))
                         log.error(e.getMessage());
                     return false;
                 }
+            } finally {
+                // A failed login or redirect must not leave a live session for
+                // the next dial, or let connect() mistake it for a usable node.
+                if (!nodeReady)
+                    conn_.close();
             }
 
             try {
                 Thread.sleep(100);
-            }catch (Exception e){
-                e.printStackTrace();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
                 return false;
             }
         }
@@ -1421,16 +1434,17 @@ public class DBConnection {
         }
         int index = msg.indexOf("<NotLeader>");
         if (index != -1){
-            index = msg.indexOf(">");
-            String ipport = msg.substring(index + 1);
-            if (!Pattern.matches("\\d+", ipport)) {
+            String ipport = msg.substring(index + "<NotLeader>".length()).trim().split("\\s+", 2)[0];
+            try {
+                parseIpPort(ipport, node);
+            } catch (RuntimeException e) {
+                node.hostName = "";
+                node.port = 0;
                 log.error("The control node you are accessing is not the leader node of the highly available (raft) cluster.");
                 return ExceptionType.ET_NOTLEADER;
-            } else {
-                parseIpPort(ipport, node);
-                log.info("New leader is " + node.hostName + ":" + node.port);
-                return ExceptionType.ET_NEWLEADER;
             }
+            log.info("New leader is " + node.hostName + ":" + node.port);
+            return ExceptionType.ET_NEWLEADER;
         }else if (ServerExceptionUtils.isUnknownLeader(msg) || msg.contains("<DataNodeNotAvail>") || msg.contains("<DataNodeNotReady>") || msg.contains("Public key is not initialized yet")){
             node.hostName = "";
             node.port = 0;
