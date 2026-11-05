@@ -2616,5 +2616,49 @@ public class ConnectionPoolTest {
         pool.execute(task);
         pool.shutdown();
     }
+    @Test
+    public void test_DBConnectionPool_execute_timeout() throws IOException, InterruptedException {
+        ExclusiveDBConnectionPool pool =
+                new ExclusiveDBConnectionPool(HOST, PORT, "admin", "123456", 1, false, false);
+        BasicDBTask task = new BasicDBTask("sleep(3000); sleep(3000);1");
+        pool.execute(task, 200);
+        assertEquals(true, task.isFinished());
+        assertEquals(false, task.isSuccessful());
+        assertEquals(true, task.getErrorMsg().contains("DolphinDB task timed out"));
+        BasicDBTask task1 = new BasicDBTask("sleep(1000); 1");
+        pool.execute(task1, 1200);//不超时
+        assertEquals(true, task1.isFinished());
+        assertEquals(true, task1.isSuccessful());
+        assertEquals(null, task1.getErrorMsg());
+        BasicDBTask task2 = new BasicDBTask("sleep(1000); 1");
+        pool.execute(task2, 200);//超时
+        assertEquals(true, task2.isFinished());
+        assertEquals(false, task2.isSuccessful());
+        assertEquals(true, task2.getErrorMsg().contains("DolphinDB task timed out"));
+        Thread.sleep(5500);
+        assertEquals(true, task.isFinished());
+        assertEquals(false, task.isSuccessful());
+        assertEquals(true, task1.isFinished());
+        assertEquals(true, task1.isSuccessful());
+        assertEquals(true, task2.isFinished());
+        assertEquals(false, task2.isSuccessful());
+    }
+    @Test
+    public void test_DBConnectionPool_execute_totalTimeoutMs() throws IOException, InterruptedException {
+        ExclusiveDBConnectionPool pool =
+                new ExclusiveDBConnectionPool(HOST, PORT, "admin", "123456", 1, false, false);
+        BasicDBTask task = new BasicDBTask("sleep(3000); sleep(3000);1");
+        pool.execute(task, 2000,2000);
+        System.out.println(task.isFinished());
+        System.out.println(task.isSuccessful());
+        System.out.println(task.getErrorMsg());
+        BasicDBTask task1 = new BasicDBTask("sleep(1000); 1");
+        pool.execute(task1, 1200,1200);//不超时,排队时间超时
+        Thread.sleep(1200);
+        assertEquals(true, task.isFinished());
+        assertEquals(false, task.isSuccessful());
+        assertEquals(true, task1.isFinished());
+        assertEquals(true, task1.isSuccessful());
+    }
 }
 
