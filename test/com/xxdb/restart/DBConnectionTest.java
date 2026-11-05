@@ -10,12 +10,13 @@ import org.junit.Test;
 import java.io.IOException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.ResourceBundle;
 
 import static java.lang.Thread.sleep;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.*;
 
 public class DBConnectionTest {
     private DBConnection conn;
@@ -23,6 +24,7 @@ public class DBConnectionTest {
     static String HOST = bundle.getString("HOST");
     static int PORT = Integer.parseInt(bundle.getString("PORT"));
     static int CONTROLLER_PORT = Integer.parseInt(bundle.getString("CONTROLLER_PORT"));
+    static String[] ipports = bundle.getString("SITES").split(",");
 
     @Before
     public void setUp() throws IOException {
@@ -329,5 +331,110 @@ public class DBConnectionTest {
         //assertEquals(300000100,res.rows());
         System.out.println("The result is: \n" + res.getString());
         connection.close();
+    }
+
+    @Ignore//(timeout = 12000)
+    public void test_DBConnection_run_NotLeader() throws Exception {
+        DBConnection connection = new DBConnection();
+        DBConnection.ConnectConfig connectConfig = DBConnection.ConnectConfig.builder()
+                .hostName(HOST)
+                .port(PORT)
+                .userId("admin")
+                .password("123456")
+                .enableHighAvailability(true)
+                .highAvailabilitySites(ipports)
+                .build();
+        connection.connect(connectConfig);
+        System.out.println("!!!!!!!!!!!!!!!!makeExceptionResponse!!!!!!!!!!!!!!!!!");
+        connection.run("makeExceptionResponse(\"NotLeader\",\"192.168.0.69:8804:dnode3\")");
+        //切换到对应节点上面
+        connection.close();
+    }
+
+    @Ignore//(timeout = 12000)
+    public void test_DBConnection_run_UnknownLeader() throws Exception {
+        DBConnection connection = new DBConnection();
+        DBConnection.ConnectConfig connectConfig = DBConnection.ConnectConfig.builder()
+                .hostName(HOST)
+                .port(PORT)
+                .userId("admin")
+                .password("123456")
+                .enableHighAvailability(true)
+                .highAvailabilitySites(ipports)
+                .build();
+        connection.connect(connectConfig);
+        System.out.println("!!!!!!!!!!!!!!!!makeExceptionResponse!!!!!!!!!!!!!!!!!");
+        connection.run("makeExceptionResponse(\"UnknownLeader\",\"test\")");
+        connection.close();
+    }
+
+    @Test(timeout = 120000)
+    public void test_DBConnection_upload_retry_accumulate_disconnect() throws Exception {
+        DBConnection conn = new DBConnection();
+        conn.connect(HOST,CONTROLLER_PORT,"admin","123456",null,false);
+        DBConnection conn1 = new DBConnection();
+        DBConnection.ConnectConfig connectConfig = DBConnection.ConnectConfig.builder()
+                .hostName(HOST)
+                .port(PORT)
+                .userId("admin")
+                .password("123456")
+                .enableHighAvailability(true)
+                .highAvailabilitySites(ipports)
+                .build();
+        conn1.connect(connectConfig);
+        BasicString nodeAliasTmp = (BasicString)conn1.run("getNodeAlias()");
+        String nodeAlias = nodeAliasTmp.getString();
+
+        Map<String, Entity> map = new HashMap<>();
+        BasicTable t1 = (BasicTable)conn.run("table(1..10000000 as id,string(1..10000000) as sym,string(1..10000000) as sym1)");
+        map.put("a", t1);
+        map.put("b", t1);
+        map.put("c", t1);
+
+        class MyThread extends Thread {
+            @Override
+            public void run() {
+                try {
+                    long seconds = System.currentTimeMillis() / 1000;
+                    System.out.println("秒时间戳: " + seconds);
+                    conn1.upload(map);
+                    long seconds1 = System.currentTimeMillis() / 1000;
+                    System.out.println("秒时间戳: " + seconds1);
+                    System.out.println("秒时间戳: " + (seconds1-seconds));
+                } catch (Exception ex) {
+                    // 捕获异常并打印错误信息
+                    System.err.println( ex.getMessage());
+                }
+            }
+        }
+        class MyThread1 extends Thread {
+            @Override
+            public void run() {
+                try{
+                    conn.run("stopDataNode(\""+nodeAlias+"\")");
+                    sleep(6000);
+                }catch(Exception ex)
+                {
+                System.out.println(ex.getMessage());
+                }
+            }
+        }
+        MyThread thread = new MyThread();
+        MyThread1 thread1 = new MyThread1();
+        thread.start();
+        thread1.start();
+        thread.join();
+        thread1.join();
+        assertEquals(t1.getString(), ((BasicTable)conn1.run("a")).getString());
+        assertEquals(t1.getString(), ((BasicTable)conn1.run("b")).getString());
+        assertEquals(t1.getString(), ((BasicTable)conn1.run("c")).getString());
+        try{
+            conn.run("startDataNode(\""+nodeAlias+"\")");
+        }catch(Exception ex)
+        {
+            System.out.println(ex);
+        }
+        sleep(3000);
+        conn1.close();
     }
 }

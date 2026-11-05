@@ -10,6 +10,7 @@ import com.xxdb.route.PartitionedTableAppender;
 import junit.framework.Assert;
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Ignore;
 import org.junit.Test;
 
 import java.io.IOException;
@@ -2587,6 +2588,33 @@ public class ConnectionPoolTest {
         long best4 = poolRunCost(true,true, 5_000_000);
         assertEquals(true,best1 > best2);
         assertEquals(true,best3 > best4);
+    }
+
+    @Ignore
+    public void test_DBConnectionPool_execute_NotLeader() throws IOException, InterruptedException {
+        ExclusiveDBConnectionPool pool =
+                new ExclusiveDBConnectionPool(HOST, PORT, "admin", "123456", 1, false, true);
+        BasicDBTask task = new BasicDBTask("makeExceptionResponse(\"NotLeader\",\"192.168.0.69:8804:dnode3\")");
+        pool.execute(task);
+        pool.shutdown();
+    }
+
+    @Ignore
+    public void test_DBConnectionPool_execute_UnknownLeader() throws IOException, InterruptedException {
+        ExclusiveDBConnectionPool pool =
+                new ExclusiveDBConnectionPool(HOST, PORT, "admin", "123456", 1, false, true);
+        BasicDBTask task = new BasicDBTask("makeExceptionResponse(\"UnknownLeader\",\"test\")");
+        pool.execute(task);
+        pool.shutdown();
+    }
+
+    @Ignore//指定了sites
+    public void test_DBConnectionPool_execute_UnknownLeader_1() throws IOException, InterruptedException {
+        ExclusiveDBConnectionPool pool =
+                new ExclusiveDBConnectionPool(HOST, PORT, "admin", "123456", 1, false, true,ipports,null,false,false,false);
+        BasicDBTask task = new BasicDBTask("makeExceptionResponse(\"UnknownLeader\",\"test\")");
+        pool.execute(task);
+        pool.shutdown();
     }
 }
 
