@@ -1440,7 +1440,7 @@ public class DBConnection {
             } catch (RuntimeException e) {
                 node.hostName = "";
                 node.port = 0;
-                log.error("The control node you are accessing is not the leader node of the highly available (raft) cluster.");
+                log.error("The node you are accessing is not the leader of the high-availability (raft) cluster and no usable leader address was reported: " + msg);
                 return ExceptionType.ET_NOTLEADER;
             }
             log.info("New leader is " + node.hostName + ":" + node.port);
