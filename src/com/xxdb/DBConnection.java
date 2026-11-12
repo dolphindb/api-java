@@ -32,6 +32,100 @@ import javax.net.ssl.X509TrustManager;
  */
 
 public class DBConnection {
+    private static class ServerResponseException extends IOException {
+        private final String response;
+
+        ServerResponseException(String message, String response) {
+            super(message);
+            this.response = response;
+        }
+    }
+
+    private class ChunkResolutionRetry {
+        private static final long WINDOW_NANOS = 40_000_000_000L;
+        private boolean started;
+        private long startNanos;
+        private long delay = 100;
+        private int rounds;
+
+        boolean await() throws InterruptedIOException {
+            if (Thread.currentThread().isInterrupted()) {
+                InterruptedIOException stopped = new InterruptedIOException("ChunkResolution retry interrupted");
+                stopped.initCause(new InterruptedException());
+                throw stopped;
+            }
+            long now = System.nanoTime();
+            if (!started) {
+                startNanos = now;
+                started = true;
+            }
+            long remaining = WINDOW_NANOS - (now - startNanos);
+            if (remaining <= 0)
+                return false;
+            long jitteredDelay = delay <= 0 ? 0 : java.util.concurrent.ThreadLocalRandom.current().nextLong(delay + 1);
+            long waitNanos = Math.min(jitteredDelay * 1_000_000L, remaining);
+            long waitStart = now;
+            while (!closed_) {
+                long left = waitNanos - (System.nanoTime() - waitStart);
+                if (left <= 0)
+                    break;
+                try {
+                    Thread.sleep(Math.min(50, (left + 999_999L) / 1_000_000L));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    InterruptedIOException stopped = new InterruptedIOException("ChunkResolution retry interrupted");
+                    stopped.initCause(interrupted);
+                    throw stopped;
+                }
+            }
+            delay = Math.min(delay * 2, 1000);
+            return !closed_ && (System.nanoTime() - startNanos) < WINDOW_NANOS;
+        }
+
+        boolean handleIfRetryable(IOException e) throws IOException {
+            if (!(e instanceof ServerResponseException) ||
+                    !((ServerResponseException) e).response.startsWith("<ChunkResolutionException>")) {
+                return false;
+            }
+            ServerResponseException responseError = (ServerResponseException) e;
+            if (rounds == 0)
+                logStarted(responseError);
+            try {
+                if (!await()) {
+                    logStopped(closed_ ? "connection closed" : "recovery window reached", responseError);
+                    throw e;
+                }
+            } catch (InterruptedIOException interrupted) {
+                logStopped("interrupted", responseError);
+                interrupted.addSuppressed(e);
+                throw interrupted;
+            }
+            rounds++;
+            return true;
+        }
+
+        long elapsedMillis() {
+            if (!started)
+                return 0;
+            return (System.nanoTime() - startNanos) / 1000000L;
+        }
+
+        void logStarted(ServerResponseException e) {
+            log.warn("Chunk resolution recovery started on " + conn_.hostName_ + ":" + conn_.port_ +
+                    ", retrying on the original connection for up to 40s: " + e.response);
+        }
+
+        void logStopped(String reason, ServerResponseException e) {
+            log.warn("Chunk resolution recovery stopped on " + conn_.hostName_ + ":" + conn_.port_ +
+                    " after " + rounds + " retry round(s) (elapsed=" + elapsedMillis() + "ms, reason=" + reason + "): " + e.response);
+        }
+
+        void logSucceeded() {
+            log.info("Chunk resolution recovery succeeded on " + conn_.hostName_ + ":" + conn_.port_ +
+                    " after " + rounds + " retry round(s) (elapsed=" + elapsedMillis() + "ms)");
+        }
+    }
+
     private static final int MAX_FORM_VALUE = Entity.DATA_FORM.values().length - 1;
     private static final int MAX_TYPE_VALUE = Entity.DATA_TYPE.DT_DECIMAL128_ARRAY.getValue();
     private static final int DEFAULT_PRIORITY = 4;
@@ -187,6 +281,11 @@ public class DBConnection {
                return this;
            }
 
+           /**
+            * Enables or disables high-availability failover. When enabled, interrupted requests may be
+            * replayed in full on a recovered connection; the caller is responsible for the idempotency
+            * of writes and external side effects.
+            */
            public Builder enableHighAvailability(boolean enableHighAvailability) {
                config.enableHighAvailability = enableHighAvailability;
                return this;
@@ -197,6 +296,11 @@ public class DBConnection {
                return this;
            }
 
+           /**
+            * Enables or disables automatic reconnection. When enabled, interrupted requests may be
+            * replayed in full on a recovered connection; the caller is responsible for the idempotency
+            * of writes and external side effects.
+            */
            public Builder reconnect(boolean reconnect) {
                config.reconnect = reconnect;
                return this;
@@ -670,7 +774,7 @@ public class DBConnection {
                 //out_.writeByte('\n');
                 if (fetchSize > 0)
                     properties.put(Property.fetchSize, fetchSize);
-                if(enableHighAvailability_ && runClientId_ != null && seqNum != 0){
+                if(!nodes_.isEmpty() && runClientId_ != null && seqNum != 0){
                     properties.put(Property.clientId, runClientId_);
                     properties.put(Property.seqNo, seqNum);
                 }
@@ -753,9 +857,9 @@ public class DBConnection {
 
             if (!header.equals("OK")){
                 if (scriptType == "script")
-                    throw new IOException(hostName_+":"+port_+" Server response: " + header + " script: " + script + "");
+                    throw new ServerResponseException(hostName_+":"+port_+" Server response: " + header + " script: " + script + "", header);
                 else
-                    throw new IOException(hostName_+":"+port_+" Server response: " + header + " " + scriptType + ": " + script + "");
+                    throw new ServerResponseException(hostName_+":"+port_+" Server response: " + header + " " + scriptType + ": " + script + "", header);
             }
 
             if (numObject == 0){
@@ -1071,6 +1175,11 @@ public class DBConnection {
         return connect(hostName, port, userId, password, initialScript, enableHighAvailability, highAvailabilitySites, false);
     }
 
+    /**
+     * Connects to a DolphinDB server. When {@code reconnect} or high availability is enabled,
+     * requests interrupted by a server restart or failover are replayed in full on a recovered
+     * connection; the caller is responsible for the idempotency of writes and external side effects.
+     */
     public boolean connect(String hostName, int port, String userId, String password, String initialScript, boolean enableHighAvailability, String[] highAvailabilitySites, boolean reconnect) throws IOException {
         if (enableHighAvailability)
             return connect(hostName, port, userId, password, initialScript, enableHighAvailability, highAvailabilitySites, reconnect, true);
@@ -1089,6 +1198,12 @@ public class DBConnection {
         return connect(hostName, port, userId, password, initialScript, enableHighAvailability, highAvailabilitySites, reconnect, enableLoadBalance, -1);
     }
 
+    /**
+     * Connects to a DolphinDB server using the supplied {@link ConnectConfig}. When {@code reconnect}
+     * or high availability is enabled, requests interrupted by a server restart or failover are
+     * replayed in full on a recovered connection; the caller is responsible for the idempotency of
+     * writes and external side effects.
+     */
     public boolean connect(ConnectConfig connectConfig) throws IOException {
         this.connectTimeout_ = connectConfig.getConnectTimeout();
         this.readTimeout_ = connectConfig.getReadTimeout();
@@ -1301,7 +1416,7 @@ public class DBConnection {
 
     private void initConnection() throws IOException{
         runClientId_ = null;
-        if(enableHighAvailability_){
+        if(!nodes_.isEmpty()){
             if(getServerVersion()) {
                 if (checkClientIdValid()) {
                     runClientId_ = BasicUuid.random().getString();
@@ -1607,6 +1722,7 @@ public class DBConnection {
         mutex_.lock();
         try {
             if (!nodes_.isEmpty()) {
+                ChunkResolutionRetry resolutionRetry = new ChunkResolutionRetry();
                 long currentSeqNo;
                 if (enableSeqNo)
                     currentSeqNo = newSeqNo();
@@ -1615,10 +1731,15 @@ public class DBConnection {
 
                 while (!closed_) {
                     try {
-                        return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, currentSeqNo, compress);
+                        Entity result = conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, currentSeqNo, compress);
+                        if (resolutionRetry.rounds > 0)
+                            resolutionRetry.logSucceeded();
+                        return result;
                     } catch (IOException e) {
                         if (currentSeqNo > 0)
                             currentSeqNo = -currentSeqNo;
+                        if (resolutionRetry.handleIfRetryable(e))
+                            continue;
                         Node node = new Node();
                         if (connected()) {
                             ExceptionType type = parseException(e.getMessage(), node);
@@ -1637,7 +1758,7 @@ public class DBConnection {
                         switchDataNode(node);
                     }
                 }
-                return null;
+                throw new IOException("Connection closed during request execution.");
             } else {
                 return conn_.run(script, listener, priority, parallelism, fetchSize, clearSessionMemory, tableName, 0, compress);
             }
@@ -1728,6 +1849,7 @@ public class DBConnection {
         mutex_.lock();
         try {
             if (!nodes_.isEmpty()) {
+                ChunkResolutionRetry resolutionRetry = new ChunkResolutionRetry();
                 long currentSeqNo;
                 if (enableSeqNo)
                     currentSeqNo = newSeqNo();
@@ -1736,10 +1858,15 @@ public class DBConnection {
 
                 while (!closed_) {
                     try {
-                        return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, currentSeqNo, compress);
+                        Entity result = conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, currentSeqNo, compress);
+                        if (resolutionRetry.rounds > 0)
+                            resolutionRetry.logSucceeded();
+                        return result;
                     } catch (IOException e) {
                         if (currentSeqNo > 0)
                             currentSeqNo = -currentSeqNo;
+                        if (resolutionRetry.handleIfRetryable(e))
+                            continue;
                         Node node = new Node();
                         if (connected()){
                             ExceptionType type = parseException(e.getMessage(), node);
@@ -1753,7 +1880,7 @@ public class DBConnection {
                         switchDataNode(node);
                     }
                 }
-                return null;
+                throw new IOException("Connection closed during request execution.");
             } else {
                 return conn_.run(function, listener, arguments, priority, parallelism, fetchSize, false, 0, compress);
             }
@@ -1782,6 +1909,7 @@ public class DBConnection {
             List<String> keys = new ArrayList<>();
             List<Entity> objs = new ArrayList<>();
             if (!nodes_.isEmpty()){
+                boolean uploaded = false;
                 while (!closed_){
                     keys.clear();
                     objs.clear();
@@ -1797,6 +1925,7 @@ public class DBConnection {
                         }
                         if (variableObjectMap.size() > 1)
                             conn_.upload(keys, objs,0);
+                        uploaded = true;
                         break;
                     }catch (Exception e){
                         Node node = new Node();
@@ -1812,6 +1941,8 @@ public class DBConnection {
                         switchDataNode(node);
                     }
                 }
+                if (!uploaded)
+                    throw new IOException("Connection closed during upload execution.");
             }else {
                 for (String key : variableObjectMap.keySet()){
                     if (variableObjectMap.size() == 1){
@@ -1831,9 +1962,9 @@ public class DBConnection {
     }
 
     public void close() {
+        closed_ = true;
         mutex_.lock();
         try {
-            closed_ = true;
             conn_.close();
         } catch (Exception ex) {
             ex.printStackTrace();
@@ -1847,8 +1978,8 @@ public class DBConnection {
      * release {@code mutex_}. This is intentionally package-private and is used
      * by connection pools when a timed-out worker can no longer be reused
      * safely. The owning task must enter a terminal state before this method is
-     * called, because aborting an HA connection can make an in-flight run return
-     * without a result while its reconnect loop observes {@code closed_}.
+     * called, because aborting an HA connection can make an in-flight run terminate
+     * with an {@code IOException} while its reconnect loop observes {@code closed_}.
      */
     void abort() {
         closed_ = true;
