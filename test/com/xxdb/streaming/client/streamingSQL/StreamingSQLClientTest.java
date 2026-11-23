@@ -1840,7 +1840,7 @@ public class StreamingSQLClientTest {
         }catch(Exception e){
             re = e.getMessage();
         }
-        Assert.assertEquals(true, re.contains(" Query is not running:"));
+        Assert.assertEquals(true, re.contains(" Server response: Failed to find topic:"));
     }
 
     @Test
@@ -2147,6 +2147,95 @@ public class StreamingSQLClientTest {
                 .orElse(Double.NaN); // 处理空列表情况
 
         System.out.println("平均值: " + average);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_admin_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
+        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("t2");
+        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        String queryId = "test_subscribe_admin_getStreamingStat_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        Assert.assertEquals("admin",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_other_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser("test1","123456");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "test1","123456");
+        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("t2");
+        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        String queryId = "test_subscribe_other_user_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("test1",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_user_authMode_scram_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser_authMode("scramUser","123456","scram");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "scramUser","123456");
+        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("t2");
+        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        String queryId = "test_subscribe_user_authMode_scram_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("scramUser",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_many_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser("test1","123456");
+        PrepareUser("test2","123456");
+        PrepareUser("test3","123456");
+        conn.run("declareStreamingSQLTable(t1)");
+        conn.run("declareStreamingSQLTable(t2)");
+        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+
+        StreamingSQLClient client1 = new StreamingSQLClient(HOST, PORT, "test1","123456");
+        String queryId1 = "test_subscribe_other_user_pubTables1";
+        client1.registerStreamingSQL(sqlStr1, queryId1);
+        client1.subscribeStreamingSQL(queryId1);
+
+        StreamingSQLClient client2 = new StreamingSQLClient(HOST, PORT, "test2","123456");
+        String queryId2 = "test_subscribe_other_user_pubTables2";
+        client2.registerStreamingSQL(sqlStr1, queryId2);
+        client2.subscribeStreamingSQL(queryId2);
+
+        StreamingSQLClient client3 = new StreamingSQLClient(HOST, PORT, "test3","123456");
+        String queryId3 = "test_subscribe_other_user_pubTables3";
+        client3.registerStreamingSQL(sqlStr1, queryId3);
+        client3.subscribeStreamingSQL(queryId3);
+
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\")");
+        System.out.println(re.getString());
+        Assert.assertEquals("[test1,test2,test3]",re.getColumn("authUser").getString());
+
+        client1.unsubscribeStreamingSQL(queryId1);
+        client1.revokeStreamingSQL(queryId1);
+        client2.unsubscribeStreamingSQL(queryId2);
+        client2.revokeStreamingSQL(queryId2);
+        client3.unsubscribeStreamingSQL(queryId3);
+        client3.revokeStreamingSQL(queryId3);
     }
 }
 

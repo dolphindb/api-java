@@ -2196,4 +2196,82 @@ public class PollingClientReverseTest {
         }
         pollingClient.unsubscribe(StreamFollowerHost, StreamFollowerPort, "Trades", "haStreamTable");
     }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_admin_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        String script1 = "st1 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st1,`Trades)\t\n"
+                + "setStreamTableFilterColumn(objByName(`Trades),`tag)";
+        conn.run(script1);
+        String script2 = "st2 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st2, `Receive)\t\n";
+        conn.run(script2);
+        Vector filter1 = (Vector) conn.run("1..100000");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_admin_getStreamingStat_pubTables",-1,true,filter1,"admin","123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_admin_getStreamingStat_pubTables\"");
+        assertEquals("admin",re.getColumn("authUser").getString(0));
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_admin_getStreamingStat_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_other_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        String script1 = "st1 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st1,`Trades)\t\n"
+                + "setStreamTableFilterColumn(objByName(`Trades),`tag)";
+        conn.run(script1);
+        String script2 = "st2 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st2, `Receive)\t\n";
+        conn.run(script2);
+        PrepareUser("test1","123456");
+        Vector filter1 = (Vector) conn.run("1..100000");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables",-1,true,filter1,"test1","123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_other_user_pubTables\"");
+        System.out.println(re.getString());
+        assertEquals("test1",re.getColumn("authUser").getString(0));
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_user_authMode_scram_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        PrepareUser_authMode("scramUser","123456","scram");
+        String script1 = "st1 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st1,`Trades)\t\n"
+                + "setStreamTableFilterColumn(objByName(`Trades),`tag)";
+        conn.run(script1);
+        String script2 = "st2 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st2, `Receive)\t\n";
+        conn.run(script2);
+        Vector filter1 = (Vector) conn.run("1..100000");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_user_authMode_scram_pubTables",-1,true,filter1,"scramUser","123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_user_authMode_scram_pubTables\"");
+        System.out.println(re.getString());
+        assertEquals("scramUser",re.getColumn("authUser").getString(0));
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_user_authMode_scram_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_many_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        String script1 = "st1 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st1,`Trades)\t\n"
+                + "setStreamTableFilterColumn(objByName(`Trades),`tag)";
+        conn.run(script1);
+        String script2 = "st2 = streamTable(1000000:0,`tag`ts`data,[INT,TIMESTAMP,DOUBLE])\n" +
+                "share(st2, `Receive)\t\n";
+        conn.run(script2);
+        PrepareUser("test1","123456");
+        PrepareUser("test2","123456");
+        PrepareUser("test3","123456");
+        Vector filter1 = (Vector) conn.run("1..100000");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables1",-1,true,filter1,"test1","123456");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables2",-1,true,filter1,"test2","123456");
+        pollingClient.subscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables3",-1,true,filter1,"test3","123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\")");
+        System.out.println(re.getString());
+        assertEquals("[test1,test2,test3]",re.getColumn("authUser").getString());
+        BasicTable re1 = (BasicTable)conn.run("select  topic, owner from getStreamingStat(\"subWorkers\")");
+        System.out.println(re1.getString());
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables1");
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables2");
+        pollingClient.unsubscribe(HOST,PORT,"Trades","test_subscribe_other_user_pubTables3");
+    }
 }
