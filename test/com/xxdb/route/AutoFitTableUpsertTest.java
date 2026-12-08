@@ -1,17 +1,13 @@
 package com.xxdb.route;
 
 import com.xxdb.DBConnection;
-import com.xxdb.ExclusiveDBConnectionPool;
 import com.xxdb.data.*;
-import com.xxdb.route.AutoFitTableUpsert;
-import com.xxdb.route.AutoFitTableAppender;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.ResourceBundle;
 
