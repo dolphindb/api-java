@@ -2497,6 +2497,56 @@ public class DBConnectionTest {
         assertEquals(100, table.rows());
         assertEquals(2, table.columns());
     }
+    
+    @Test
+    public void test_upload_bigArrayVector() throws IOException {
+        DBConnection conn = new DBConnection(false, false, true);
+        conn.connect(HOST, PORT, "admin", "123456");
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        Map<String, Entity> upload = new HashMap<String, Entity>();
+        upload.put("aj1035BigArrayVector", arrayVector);
+        conn.upload(upload);
+        BasicArrayVector result = (BasicArrayVector) conn.run("aj1035BigArrayVector");
+        BasicFloatVector srcRow = (BasicFloatVector) arrayVector.getVectorValue(0);
+        BasicFloatVector resRow = (BasicFloatVector) result.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(srcRow.getFloat(i), resRow.getFloat(i), 0.0f);
+        }
+    }
+
+    @Test
+    public void test_upload_table_with_bigArrayVector() throws IOException {
+        DBConnection conn = new DBConnection(false, false, true);
+        conn.connect(HOST, PORT, "admin", "123456");
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        List<Vector> columns = Arrays.asList(new BasicIntVector(new int[]{1}), arrayVector);
+        BasicTable table = new BasicTable(Arrays.asList("id", "value"), columns);
+        Map<String, Entity> upload = new HashMap<String, Entity>();
+        upload.put("aj1035BigArrayVectorTable", table);
+        conn.upload(upload);
+        BasicTable result = (BasicTable) conn.run("aj1035BigArrayVectorTable");
+        assertEquals(1, result.rows());
+        assertEquals(2, result.columns());
+        assertEquals(table.getColumn(0).getString(), result.getColumn(0).getString());
+        BasicArrayVector resultArray = (BasicArrayVector) result.getColumn("value");
+        BasicFloatVector srcRow = (BasicFloatVector) arrayVector.getVectorValue(0);
+        BasicFloatVector resRow = (BasicFloatVector) resultArray.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(srcRow.getFloat(i), resRow.getFloat(i), 0.0f);
+        }
+    }
     @Test
     public void Test_upload_table_any() throws IOException {
         String script = "ctime=take(2025.10.18T10:27:23.275..2025.10.10T10:27:23.275,9)\n" +
