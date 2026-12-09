@@ -1233,10 +1233,10 @@ public abstract class AbstractClient implements MessageDispatcher {
             conn.connect(host, port);
             String version = conn.run("version", new ArrayList<>()).getString();
 
-            String[] _ = version.split(" ")[0].split("\\.");
-            int v0 = Integer.parseInt(_[0]);
-            int v1 = Integer.parseInt(_[1]);
-            int v2 = Integer.parseInt(_[2]);
+            String[] versionParts = version.split(" ")[0].split("\\.");
+            int v0 = Integer.parseInt(versionParts[0]);
+            int v1 = Integer.parseInt(versionParts[1]);
+            int v2 = Integer.parseInt(versionParts[2]);
 
             if ((v0 == 2 && v1 == 0 && v2 >= 9) || (v0 == 2 && v1 == 10) || (v0 == 3 && v1 == 0 && v2 >= 0)) {
                 //server only support reverse connection
