@@ -8,6 +8,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.ResourceBundle;
 
@@ -957,6 +958,35 @@ public class AutoFitTableUpsertTest {
         }
         conn.run("clear!(t)");
     }
+    @Test
+    public void test_AutoFitTableUpsert_ArrayVector_BigSingleRow() throws Exception {
+        String script = "if(existsDatabase(\"dfs://testArrayVectorBig\")){ dropDatabase(\"dfs://testArrayVectorBig\") }\n" +
+                "db=database(\"dfs://testArrayVectorBig\",RANGE,int(1..10),,\"TSDB\")\n" +
+                "t = table(1000000:0,`cint`arr,[INT,FLOAT[]])\n" +
+                "pt = db.createPartitionedTable(t,`pt,`cint,,`cint)";
+        conn.run(script);
+        conn = new DBConnection(false,false,true);
+        conn.connect(HOST,PORT,"admin","123456");
+        AutoFitTableUpsert aftu = new AutoFitTableUpsert("dfs://testArrayVectorBig","pt",conn,false,new String[]{"cint"},null);
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        List<Vector> columns = Arrays.asList(new BasicIntVector(new int[]{1}), arrayVector);
+        BasicTable table = new BasicTable(Arrays.asList("id", "value"), columns);
+        aftu.upsert(table);
+        BasicTable res = (BasicTable) conn.run("select * from loadTable(\"dfs://testArrayVectorBig\",\"pt\");");
+        assertEquals(1, res.rows());
+        BasicArrayVector resArray = (BasicArrayVector) res.getColumn(1);
+        BasicFloatVector resRow = (BasicFloatVector) resArray.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(values[i], resRow.getFloat(i), 0.0f);
+        }
+    }
+
     @Test
     public void test_AutoFitTableUpsert_ArrayVector_decimal() throws Exception {
         String script = "if(existsDatabase(\"dfs://testArrayVector\")){\n" +

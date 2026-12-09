@@ -2497,7 +2497,7 @@ public class DBConnectionTest {
         assertEquals(100, table.rows());
         assertEquals(2, table.columns());
     }
-    
+
     @Test
     public void test_upload_bigArrayVector() throws IOException {
         DBConnection conn = new DBConnection(false, false, true);
