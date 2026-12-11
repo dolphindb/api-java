@@ -20,6 +20,7 @@ public class BasicDBTask implements DBTask {
 	private final CountDownLatch executionStartLatch = new CountDownLatch(1);
 	private volatile long executionStartNanos;
 	private volatile boolean executionStarted;
+	private volatile boolean failedDueToNoLiveWorkers;
 
 	public BasicDBTask(String script, List<Entity> args) {
 		this(script, args, null);
@@ -139,6 +140,13 @@ public class BasicDBTask implements DBTask {
 		return true;
 	}
 
+	boolean awaitCompletionNanos(long timeoutNanos) throws InterruptedException {
+		if (timeoutNanos > 0L) {
+			return completionLatch.await(timeoutNanos, TimeUnit.NANOSECONDS);
+		}
+		return completionLatch.getCount() == 0;
+	}
+
 	boolean awaitExecution(long timeOut, TimeUnit unit) throws InterruptedException {
 		if (timeOut > 0) {
 			return executionLatch.await(timeOut, unit);
@@ -156,15 +164,11 @@ public class BasicDBTask implements DBTask {
 		return true;
 	}
 
-	boolean awaitExecutionStart(long timeout, TimeUnit unit) throws InterruptedException {
-		if (timeout > 0) {
-			return executionStartLatch.await(timeout, unit);
+	boolean awaitExecutionStartNanos(long timeoutNanos) throws InterruptedException {
+		if (timeoutNanos > 0L) {
+			return executionStartLatch.await(timeoutNanos, TimeUnit.NANOSECONDS);
 		}
-		if (timeout == 0) {
-			return executionStartLatch.getCount() == 0;
-		}
-		executionStartLatch.await();
-		return true;
+		return executionStartLatch.getCount() == 0;
 	}
 
 	long executionStartNanos() {
@@ -199,16 +203,31 @@ public class BasicDBTask implements DBTask {
 		return true;
 	}
 
-	synchronized boolean markFailed(String message) {
+	boolean markFailed(String message) {
+		return markFailed(message, false);
+	}
+
+	boolean markFailedNoLiveWorkers(String message) {
+		return markFailed(message, true);
+	}
+
+	private synchronized boolean markFailed(String message, boolean noLiveWorkers) {
 		if (status != TaskStatus.PENDING && status != TaskStatus.RUNNING) {
 			return false;
 		}
 		result = null;
 		errMsg = message;
+		if (noLiveWorkers) {
+			failedDueToNoLiveWorkers = true;
+		}
 		status = TaskStatus.FAILED;
 		completionLatch.countDown();
 		executionStartLatch.countDown();
 		return true;
+	}
+
+	boolean isFailedDueToNoLiveWorkers() {
+		return failedDueToNoLiveWorkers;
 	}
 
 	/**

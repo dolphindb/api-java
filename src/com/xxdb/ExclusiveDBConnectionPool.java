@@ -262,10 +262,19 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 		initPool(config);
 	}
 
+	/**
+	 * Run a list of tasks sequentially from the caller's perspective and wait for
+	 * all tasks to finish.
+	 * <p>
+	 * Throws {@link RuntimeException} if the pool has no live connections and
+	 * cannot rebuild any, including when an in-progress rebuild fails while
+	 * queued tasks are waiting.
+	 */
 	public void execute(List<DBTask> tasks) {
 		int demand = enqueueTasks(tasks);
 		ensureWorkerCapacity(demand, false);
 		rejectIfNoLiveWorkers();
+		boolean failedNoLiveWorkers = false;
 		for (int i = 0; i < tasks.size(); i++) {
 			BasicDBTask basicTask = asBasicTask(tasks.get(i));
 			try {
@@ -276,13 +285,25 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 				return;
 			}
 			waitForPhysicalCompletion(basicTask);
+			if (basicTask.isFailedDueToNoLiveWorkers()) {
+				failedNoLiveWorkers = true;
+			}
 			if (Thread.currentThread().isInterrupted()) {
 				cancelRemainingTasks(tasks, i + 1, "DolphinDB task wait was interrupted.");
 				return;
 			}
 		}
+		if (failedNoLiveWorkers) {
+			throw new RuntimeException("ExclusiveDBConnectionPool has no live connections.");
+		}
 	}
 
+	/**
+	 * Run one task and wait until it finishes.
+	 * <p>
+	 * Throws {@link RuntimeException} if the pool has no live connections and
+	 * cannot rebuild any.
+	 */
 	public void execute(DBTask task) {
 		execute(task, -1);
 	}
@@ -293,6 +314,13 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 	 * and waiting for a replaced connection are not included, so this call can
 	 * return later than {@code timeOut}. A non-positive value waits until the
 	 * task finishes and does not bound the wait to start.
+	 * <p>
+	 * When {@code maximumPoolSize} workers are all occupied by unbounded tasks,
+	 * this two-argument overload waits in the queue indefinitely; to bound total
+	 * wait time including queueing, use {@link #execute(DBTask, int, int)}.
+	 * <p>
+	 * Throws {@link RuntimeException} if the pool has no live connections and
+	 * cannot rebuild any.
 	 * <p>
 	 * Equivalent to {@link #execute(DBTask, int, int) execute(task, timeOut, -1)}.
 	 */
@@ -312,6 +340,9 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 	 * no total budget. When both are positive, the earlier deadline wins, so time
 	 * spent queueing reduces the time left for execution. A task that reaches the
 	 * total budget while still queued is removed and does not run.
+	 * <p>
+	 * Throws {@link RuntimeException} if the pool has no live connections and
+	 * cannot rebuild any.
 	 */
 	public void execute(DBTask task, int executionTimeoutMs, int totalTimeoutMs) {
 		long submitNanos = System.nanoTime();
@@ -320,150 +351,135 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 		if (executionTimeoutMs <= 0 && totalTimeoutMs <= 0) {
 			ensureWorkerCapacity(demand, false);
 			rejectIfNoLiveWorkers();
-			awaitTaskCompletion(basicTask, -1, 0L);
+			awaitUnbounded(basicTask);
 			return;
 		}
 		scheduleExecutionCapacity(demand);
-		if (totalTimeoutMs <= 0) {
-			awaitExecutionPhase(basicTask, executionTimeoutMs);
-			return;
-		}
-		awaitWithTotalTimeout(basicTask, executionTimeoutMs, totalTimeoutMs, submitNanos);
+		awaitWithTimeouts(basicTask, executionTimeoutMs, totalTimeoutMs, submitNanos);
 	}
 
-	private void awaitExecutionPhase(BasicDBTask basicTask, int executionTimeoutMs) {
+	private void awaitUnbounded(BasicDBTask basicTask) {
 		try {
-			basicTask.awaitExecutionStart();
+			basicTask.awaitCompletion(-1);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			handleIncompleteTask(basicTask, "DolphinDB task wait was interrupted.", false);
+			return;
+		}
+		finishTaskWait(basicTask);
+	}
+
+	private void awaitWithTimeouts(BasicDBTask basicTask, int executionTimeoutMs,
+			int totalTimeoutMs, long submitNanos) {
+		boolean hasExecution = executionTimeoutMs > 0;
+		boolean hasTotal = totalTimeoutMs > 0;
+		long totalDeadline = hasTotal
+				? submitNanos + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
+				: 0L;
+
+		try {
+			if (hasTotal) {
+				awaitStartUntil(basicTask, totalDeadline);
+			} else {
+				basicTask.awaitExecutionStart();
+			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			handleIncompleteTask(basicTask, "DolphinDB task wait was interrupted.", false);
 			return;
 		}
 		if (basicTask.isFinished()) {
-			waitForPhysicalCompletion(basicTask);
+			finishTaskWait(basicTask);
 			return;
 		}
-		awaitTaskCompletion(basicTask, executionTimeoutMs, basicTask.executionStartNanos());
-	}
-
-	private void awaitWithTotalTimeout(BasicDBTask basicTask, int executionTimeoutMs,
-			int totalTimeoutMs, long submitNanos) {
-		boolean started;
-		try {
-			started = awaitStartWithinTotal(basicTask, totalTimeoutMs, submitNanos);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			handleIncompleteTask(basicTask, "DolphinDB task wait was interrupted.", false);
-			return;
-		}
-		if (!started && !basicTask.hasExecutionStarted()) {
-			if (basicTask.isFinished()) {
-				waitForPhysicalCompletion(basicTask);
-				return;
-			}
+		if (!basicTask.hasExecutionStarted()) {
 			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - submitNanos);
-			handleIncompleteTask(basicTask,
+			if (!handleIncompleteTask(basicTask,
 					"DolphinDB task timed out before execution after " + elapsedMs
 							+ " ms (totalTimeout=" + totalTimeoutMs + " ms).",
-					true);
+					true)) {
+				// Concurrent completion or interrupted shutdown() already finalized the task;
+				// wait for physical completion (may block until cancel/abort finishes).
+				finishTaskWait(basicTask);
+			}
 			return;
 		}
-		if (basicTask.isFinished()) {
-			waitForPhysicalCompletion(basicTask);
-			return;
-		}
-		awaitUntilEarlierDeadline(basicTask, executionTimeoutMs, totalTimeoutMs, submitNanos);
-	}
 
-	private boolean awaitStartWithinTotal(BasicDBTask task, int totalTimeoutMs, long submitNanos)
-			throws InterruptedException {
-		if (task.hasExecutionStarted()) {
-			return true;
-		}
-		long remainingMs = totalTimeoutMs - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - submitNanos);
-		if (remainingMs <= 0) {
-			return task.hasExecutionStarted();
-		}
-		int waitMs = remainingMs > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) remainingMs;
-		task.awaitExecutionStart(waitMs, TimeUnit.MILLISECONDS);
-		return task.hasExecutionStarted();
-	}
-
-	/**
-	 * Wait until the task finishes or the earlier of the execution deadline and
-	 * the total deadline is reached. The execution deadline is absent when
-	 * {@code executionTimeoutMs} is non-positive.
-	 */
-	private void awaitUntilEarlierDeadline(BasicDBTask basicTask, int executionTimeoutMs,
-			int totalTimeoutMs, long submitNanos) {
-		long totalDeadline = submitNanos + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs);
-		long executionDeadline = executionTimeoutMs > 0
+		long executionDeadline = hasExecution
 				? basicTask.executionStartNanos() + TimeUnit.MILLISECONDS.toNanos(executionTimeoutMs)
-				: Long.MAX_VALUE;
-		long deadline = Math.min(totalDeadline, executionDeadline);
+				: 0L;
+		boolean executionEarlier = hasExecution
+				&& (!hasTotal || (executionDeadline - totalDeadline) < 0L);
+
 		boolean completed;
 		try {
-			completed = awaitCompletionUntil(basicTask, deadline);
+			completed = awaitCompletionUntil(basicTask,
+					executionEarlier ? executionDeadline : totalDeadline);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			handleIncompleteTask(basicTask, "DolphinDB task wait was interrupted.", false);
 			return;
 		}
 		if (completed) {
-			waitForPhysicalCompletion(basicTask);
+			finishTaskWait(basicTask);
 			return;
 		}
-		handleIncompleteTask(basicTask,
+		if (!handleIncompleteTask(basicTask,
 				deadlineTimeoutMessage(basicTask, executionTimeoutMs, totalTimeoutMs,
-						submitNanos, totalDeadline, executionDeadline),
-				true);
+						submitNanos, executionEarlier),
+				true)) {
+			// Concurrent completion or interrupted shutdown() already finalized the task;
+			// wait for physical completion (may block until cancel/abort finishes).
+			finishTaskWait(basicTask);
+		}
+	}
+
+	private boolean awaitStartUntil(BasicDBTask task, long deadlineNanos) throws InterruptedException {
+		if (task.hasExecutionStarted()) {
+			return true;
+		}
+		long remainingNanos = deadlineNanos - System.nanoTime();
+		if (remainingNanos <= 0L) {
+			return task.hasExecutionStarted();
+		}
+		task.awaitExecutionStartNanos(remainingNanos);
+		return task.hasExecutionStarted();
 	}
 
 	private boolean awaitCompletionUntil(BasicDBTask task, long deadlineNanos) throws InterruptedException {
-		long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
-		if (remainingMs <= 0) {
+		long remainingNanos = deadlineNanos - System.nanoTime();
+		if (remainingNanos <= 0L) {
 			return task.isFinished();
 		}
-		int waitMs = remainingMs > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) remainingMs;
-		return task.awaitCompletion(waitMs);
+		return task.awaitCompletionNanos(remainingNanos);
 	}
 
 	private static String deadlineTimeoutMessage(BasicDBTask task, int executionTimeoutMs,
-			int totalTimeoutMs, long submitNanos, long totalDeadline, long executionDeadline) {
+			int totalTimeoutMs, long submitNanos, boolean executionEarlier) {
 		long now = System.nanoTime();
-		if (executionDeadline != Long.MAX_VALUE && executionDeadline == totalDeadline) {
-			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(now - submitNanos);
-			return "DolphinDB task timed out during execution after " + elapsedMs
-					+ " ms (totalTimeout=" + totalTimeoutMs + " ms, timeout="
-					+ executionTimeoutMs + " ms).";
-		}
-		if (executionDeadline < totalDeadline) {
+		if (executionEarlier) {
 			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(now - task.executionStartNanos());
 			return "DolphinDB task timed out during execution after " + elapsedMs
 					+ " ms (timeout=" + executionTimeoutMs + " ms).";
 		}
 		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(now - submitNanos);
+		if (executionTimeoutMs > 0) {
+			return "DolphinDB task timed out during execution after " + elapsedMs
+					+ " ms (totalTimeout=" + totalTimeoutMs + " ms, timeout="
+					+ executionTimeoutMs + " ms).";
+		}
 		return "DolphinDB task timed out during execution after " + elapsedMs
 				+ " ms (totalTimeout=" + totalTimeoutMs + " ms).";
 	}
 
-	private void awaitTaskCompletion(BasicDBTask basicTask, int timeOut, long startNanos) {
-		boolean completed;
-		try {
-			completed = awaitCompletionWithinBudget(basicTask, timeOut, startNanos);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			handleIncompleteTask(basicTask, "DolphinDB task wait was interrupted.", false);
-			return;
-		}
-		if (!completed) {
-			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-			handleIncompleteTask(basicTask,
-					"DolphinDB task timed out during execution after " + elapsedMs
-							+ " ms (timeout=" + timeOut + " ms).",
-					true);
-		} else {
-			waitForPhysicalCompletion(basicTask);
+	private void finishTaskWait(BasicDBTask task) {
+		waitForPhysicalCompletion(task);
+		throwIfNoLiveWorkers(task);
+	}
+
+	private static void throwIfNoLiveWorkers(BasicDBTask task) {
+		if (task.isFailedDueToNoLiveWorkers()) {
+			throw new RuntimeException("ExclusiveDBConnectionPool has no live connections.");
 		}
 	}
 
@@ -556,20 +572,6 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 		}
 	}
 
-	private boolean awaitCompletionWithinBudget(BasicDBTask task, int timeOut, long startNanos)
-			throws InterruptedException {
-		if (timeOut <= 0) {
-			return task.awaitCompletion(timeOut);
-		}
-		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
-		long remainingMs = timeOut - elapsedMs;
-		if (remainingMs <= 0) {
-			return task.isFinished();
-		}
-		int waitMs = remainingMs > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) remainingMs;
-		return task.awaitCompletion(waitMs);
-	}
-
 	private void waitForPhysicalCompletion(BasicDBTask task) {
 		try {
 			task.awaitExecution(-1, TimeUnit.MILLISECONDS);
@@ -629,18 +631,18 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 		}
 	}
 
-	private void handleIncompleteTask(BasicDBTask task, String message, boolean timedOut) {
+	private boolean handleIncompleteTask(BasicDBTask task, String message, boolean timedOut) {
 		AsyncWorker owner;
 		boolean removedFromQueue;
 		synchronized (taskLists_) {
 			if (task.isFinished()) {
-				return;
+				return false;
 			}
 			removedFromQueue = taskLists_.remove(task);
 			owner = removedFromQueue ? null : runningTasks_.get(task);
 			boolean transitioned = timedOut ? task.markTimedOut(message) : task.markFailed(message);
 			if (!transitioned) {
-				return;
+				return false;
 			}
 			if (removedFromQueue) {
 				task.markExecutionSkipped();
@@ -652,13 +654,13 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 
 		if (removedFromQueue) {
 			markTaskPhysicallyFinished(task);
-			return;
+			return true;
 		}
 		if (owner == null) {
 			log.warn("Timed-out task was neither queued nor owned by a worker.");
 			task.markExecutionSkipped();
 			markTaskPhysicallyFinished(task);
-			return;
+			return true;
 		}
 
 		final AsyncWorker timedOutOwner = owner;
@@ -675,6 +677,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 				timedOutOwner.conn_.abort();
 			}
 		}
+		return true;
 	}
 
 	private void cancelAndRetire(AsyncWorker owner, BasicDBTask task) {
@@ -1335,7 +1338,7 @@ public class ExclusiveDBConnectionPool implements DBConnectionPool {
 					continue;
 				}
 				BasicDBTask basicTask = (BasicDBTask) task;
-				if (!basicTask.markFailed("ExclusiveDBConnectionPool has no live connections.")) {
+				if (!basicTask.markFailedNoLiveWorkers("ExclusiveDBConnectionPool has no live connections.")) {
 					continue;
 				}
 				basicTask.markExecutionSkipped();
