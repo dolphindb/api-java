@@ -14,6 +14,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ResourceBundle;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static java.lang.Thread.sleep;
 import static org.junit.Assert.*;
@@ -436,5 +439,203 @@ public class DBConnectionTest {
         }
         sleep(3000);
         conn1.close();
+    }
+
+    // ======================= AJ-1046 ChunkResolutionException 有界重试 =======================
+
+    private static class TimedRun {
+        private final CountDownLatch done = new CountDownLatch(1);
+        volatile Throwable error;
+        volatile Entity result;
+        volatile long elapsedMs;
+        Thread thread;
+    }
+
+    private TimedRun asyncRun(final Callable<Entity> call) {
+        final TimedRun run = new TimedRun();
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                long start = System.nanoTime();
+                try {
+                    run.result = call.call();
+                } catch (Throwable t) {
+                    run.error = t;
+                } finally {
+                    run.elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+                    run.done.countDown();
+                }
+            }
+        });
+        run.thread = thread;
+        thread.start();
+        return run;
+    }
+
+    private DBConnection connectHA() throws IOException {
+        DBConnection connection = new DBConnection();
+        DBConnection.ConnectConfig connectConfig = DBConnection.ConnectConfig.builder()
+                .hostName(HOST)
+                .port(PORT)
+                .userId("admin")
+                .password("123456")
+                .enableHighAvailability(true)
+                .highAvailabilitySites(ipports)
+                .build();
+        connection.connect(connectConfig);
+        return connection;
+    }
+
+    private DBConnection connectReconnectNonHA() throws IOException {
+        DBConnection connection = new DBConnection();
+        DBConnection.ConnectConfig connectConfig = DBConnection.ConnectConfig.builder()
+                .hostName(HOST)
+                .port(PORT)
+                .userId("admin")
+                .password("123456")
+                .enableHighAvailability(false)
+                .reconnect(true)
+                .build();
+        connection.connect(connectConfig);
+        return connection;
+    }
+
+    @Test(timeout = 15000)
+    public void test_DBConnection_run_ChunkResolution_nonHA_noRetry() throws Exception {
+        // AJ-1046：普通非 HA、非 reconnect 连接（nodes_ 为空）不自动重放，直接抛原始异常，快速返回。
+        long start = System.nanoTime();
+        try {
+            conn.run("makeExceptionResponse(\"ChunkResolutionException\",\"test\")");
+            fail("Expected the ChunkResolutionException to be thrown directly on a non-HA connection.");
+        } catch (IOException e) {
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertTrue("expect original message, actual=" + e.getMessage(),
+                    e.getMessage() != null && e.getMessage().contains("ChunkResolutionException"));
+            assertTrue("non-HA must not retry, elapsed=" + elapsedMs, elapsedMs < 5000);
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void test_DBConnection_run_ChunkResolution_reconnectTrue_nonHA_entersRetry() throws Exception {
+        // AJ-1046：reconnect=true（非 HA）wire identity 门槛放宽到 !nodes_.isEmpty()，应进入有界重试，
+        // 而不是像纯直连那样立即抛错。用“3 秒内仍未结束 + close 能及时终止”来验证已进入重试。
+        final DBConnection connection = connectReconnectNonHA();
+        try {
+            TimedRun run = asyncRun(new Callable<Entity>() {
+                public Entity call() throws Exception {
+                    return connection.run("makeExceptionResponse(\"ChunkResolutionException\",\"test\")");
+                }
+            });
+            assertFalse("reconnect=true (non-HA) should enter bounded retry, not fail fast",
+                    run.done.await(3000, TimeUnit.MILLISECONDS));
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void test_DBConnection_run_functionArgs_ChunkResolution_entersRetry() throws Exception {
+        // AJ-1046：函数调用（function + 参数）路径共用该策略，应进入有界重试。
+        final DBConnection connection = connectHA();
+        try {
+            final List<Entity> args = new ArrayList<Entity>();
+            args.add(new BasicString("ChunkResolutionException"));
+            args.add(new BasicString("test"));
+            TimedRun run = asyncRun(new Callable<Entity>() {
+                public Entity call() throws Exception {
+                    return connection.run("makeExceptionResponse", args);
+                }
+            });
+            assertFalse("function/args path should enter bounded retry, not fail fast",
+                    run.done.await(3000, TimeUnit.MILLISECONDS));
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void test_DBConnection_run_fetchSize_ChunkResolution_entersRetry() throws Exception {
+        // AJ-1046：带 fetchSize 的初始分块请求路径共用该策略，应进入有界重试。
+        final DBConnection connection = connectHA();
+        try {
+            TimedRun run = asyncRun(new Callable<Entity>() {
+                public Entity call() throws Exception {
+                    return connection.run("makeExceptionResponse(\"ChunkResolutionException\",\"test\")",
+                            null, 4, 64, 8192, false, "", true, false);
+                }
+            });
+            assertFalse("fetchSize initial chunk path should enter bounded retry, not fail fast",
+                    run.done.await(3000, TimeUnit.MILLISECONDS));
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void test_DBConnection_run_ChunkInRecovery_HA_notRetried() throws Exception {
+        // AJ-1046：非目标异常 <ChunkInRecovery> 不进入重试，快速抛出原始异常。
+        DBConnection connection = connectHA();
+        long start = System.nanoTime();
+        try {
+            connection.run("makeExceptionResponse(\"ChunkInRecovery\",\"test\")");
+            fail("Expected the ChunkInRecoveryException to be thrown, not retried.");
+        } catch (IOException e) {
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertTrue("expect original message, actual=" + e.getMessage(),
+                    e.getMessage() != null && e.getMessage().contains("ChunkInRecovery"));
+            assertTrue("ChunkInRecovery must not enter retry, elapsed=" + elapsedMs, elapsedMs < 5000);
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 20000)
+    public void test_DBConnection_run_scriptContainingTag_notRetried() throws Exception {
+        // AJ-1046：脚本/结果正文里出现标签字符串（非异常响应头）不进入重试，正常返回。
+        DBConnection connection = connectHA();
+        long start = System.nanoTime();
+        try {
+            BasicString result = (BasicString) connection.run("\"<ChunkResolutionException>not an error\"");
+            long elapsedMs = (System.nanoTime() - start) / 1_000_000L;
+            assertEquals("<ChunkResolutionException>not an error", result.getString());
+            assertTrue("plain string containing the tag must not trigger retry, elapsed=" + elapsedMs,
+                    elapsedMs < 5000);
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void test_DBConnection_run_ChunkResolution_interruptStopsRetry() throws Exception {
+        // AJ-1046：重试等待可被 Thread.interrupt() 及时终止。
+        final DBConnection connection = connectHA();
+        try {
+            TimedRun run = asyncRun(new Callable<Entity>() {
+                public Entity call() throws Exception {
+                    return connection.run("makeExceptionResponse(\"ChunkResolutionException\",\"test\")");
+                }
+            });
+            assertFalse("should be retrying before interrupt", run.done.await(2000, TimeUnit.MILLISECONDS));
+            run.thread.interrupt();
+            assertTrue("interrupt should stop retry promptly", run.done.await(5000, TimeUnit.MILLISECONDS));
+            assertNotNull(run.error);
+        } finally {
+            connection.close();
+        }
+    }
+
+    @Test(timeout = 30000)
+    public void test_DBConnection_run_ChunkResolution_closeStopsRetry() throws Exception {
+        // AJ-1046：重试等待期间调用 close() 可及时终止，不残留后台等待。
+        final DBConnection connection = connectHA();
+        TimedRun run = asyncRun(new Callable<Entity>() {
+            public Entity call() throws Exception {
+                return connection.run("makeExceptionResponse(\"ChunkResolutionException\",\"test\")");
+            }
+        });
+        assertFalse("should be retrying before close", run.done.await(2000, TimeUnit.MILLISECONDS));
+        connection.close();
+        assertTrue("close should stop retry promptly", run.done.await(5000, TimeUnit.MILLISECONDS));
+        assertNotNull(run.error);
     }
 }
