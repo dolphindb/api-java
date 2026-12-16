@@ -660,34 +660,67 @@ public class BasicStringVector extends AbstractVector{
 	@Override
 	public int serialize(int indexStart, int offect, int targetNumElement, NumElementAndPartial numElementAndPartial, ByteBuffer out)throws IOException {
 		int readByte = 0;
-		targetNumElement = Math.min(targetNumElement, isBlob ? blobValues.size() - indexStart: values.length - indexStart);
 		numElementAndPartial.numElement = 0;
-		for (int i = 0; i < targetNumElement; ++i, ++numElementAndPartial.numElement) {
-			if (isBlob) {
-				byte[] data = blobValues.get(i);
+		numElementAndPartial.partial = 0;
+		if (isBlob) {
+			// partial counts bytes already written from [length header + payload].
+			int maxElement = Math.min(targetNumElement, blobValues.size() - indexStart);
+			int i = 0;
+			int written = offect;
+			for (; i < maxElement; ++i) {
+				byte[] data = blobValues.get(indexStart + i);
 				if (data.length >= SERIALIZED_BLOB_MAX_LENGTH)
 					throw new RuntimeException(BLOB_LENGTH_EXCEED_MSG);
 
-				if (Integer.BYTES + data.length > out.remaining())
-					break;
-				out.putInt(data.length);
-				out.put(data);
-				readByte += Integer.BYTES + data.length;
-			} else {
-				if(values[indexStart + i].length() >= 262144) {
-					throw new RuntimeException("Serialized string length must" +
-							" less than 256k bytes.");
+				int elementLength = Integer.BYTES + data.length;
+				if (written == 0) {
+					// Keep elements atomic when they can fit in a fresh block.
+					if (elementLength > out.remaining() && elementLength <= out.capacity())
+						break;
+					if (out.remaining() < Integer.BYTES)
+						break;
+					out.putInt(data.length);
+					readByte += Integer.BYTES;
+					written = Integer.BYTES;
 				}
 
-				byte[] data = values[indexStart + i].getBytes(Charset.defaultCharset());
-				if (Byte.BYTES + data.length > out.remaining())
-					break;
-				out.put(data);
-				out.put((byte)0);
-				readByte += Byte.BYTES + data.length;
+				int payloadWritten = written - Integer.BYTES;
+				int writable = Math.min(data.length - payloadWritten, out.remaining());
+				if (writable > 0) {
+					out.put(data, payloadWritten, writable);
+					readByte += writable;
+					written += writable;
+				}
+
+				if (written < elementLength) {
+					numElementAndPartial.numElement = i;
+					numElementAndPartial.partial = written;
+					return readByte;
+				}
+				written = 0;
 			}
+			numElementAndPartial.numElement = i;
+			if (i == 0)
+				throw new RuntimeException("too large data. ");
+			return readByte;
 		}
-		numElementAndPartial.partial = 0;
+
+		int maxElement = Math.min(targetNumElement, values.length - indexStart);
+		int i = 0;
+		for (; i < maxElement; ++i) {
+			if(values[indexStart + i].length() >= 262144) {
+				throw new RuntimeException("Serialized string length must" +
+						" less than 256k bytes.");
+			}
+
+			byte[] data = values[indexStart + i].getBytes(Charset.defaultCharset());
+			if (Byte.BYTES + data.length > out.remaining())
+				break;
+			out.put(data);
+			out.put((byte)0);
+			readByte += Byte.BYTES + data.length;
+		}
+		numElementAndPartial.numElement = i;
 		if(numElementAndPartial.numElement == 0)
 			throw new RuntimeException("too large data. ");
 		return readByte;

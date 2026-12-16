@@ -10,7 +10,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.ResourceBundle;
 
-import static com.xxdb.data.Entity.DATA_TYPE.DT_SYMBOL;
 import static org.junit.Assert.assertEquals;
 
 public class Prepare {
@@ -22,34 +21,15 @@ public class Prepare {
     public static void clear_env() throws IOException {
             DBConnection conn = new DBConnection();
             conn.connect(HOST, PORT, "admin", "123456");
-        conn.run("def clearPublishTable(){\n" +
+            conn.run("def clearPublishTable(){\n" +
                 "    a = getStreamingStat().pubTables\n" +
                 "    for(i in a){\n" +
                 "    try{stopPublishTable(i.subscriber.split(\":\")[0],int(i.subscriber.split(\":\")[1]),i.tableName,i.actions)}catch(ex){}\n" +
                 "    }\n" +
                 "}\n" +
                 "pnodeRun(clearPublishTable)"
-        );
-        conn.run("res = getStreamingSQLStatus()\n" +
-                "    for(sqlStream in res){\n" +
-                "        try{unsubscribeStreamingSQL(, sqlStream.queryId)}catch(ex){print ex}\n" +
-                "        try{revokeStreamingSQL(sqlStream.queryId)}catch(ex){print ex}\n" +
-                "    }\n" +
-                "    go;\n" +
-                "    try{revokeStreamingSQLTable(`t1)}catch(ex){print ex}\n" +
-                "    try{revokeStreamingSQLTable(`t2)}catch(ex){print ex}\n" +
-                "    try{revokeStreamingSQLTable(`bondFilter)}catch(ex){print ex}\n" +
-                "    try{revokeStreamingSQLTable(`bestBondQuotation)}catch(ex){print ex}\n" );
-        conn.run("def clearStreamTable(){" +
-                "streamT = exec name from  getStreamTables(0) \n" +
-                "for(i in streamT){\n" +
-                "\ttry{\n" +
-                "\t\tdropStreamTable(i)\n" +
-                "\t\t}catch(ex){}\n" +
-                "\t}" +
-                "\t}\n"+
-                "pnodeRun(clearStreamTable)"
-        );
+            );
+            clearStreamingSQL(conn);
             conn.run("def getAllShare(){\n" +
                     "\treturn select name from objs(true) where shared=1\n" +
                     "\t}\n" +
@@ -61,7 +41,7 @@ public class Prepare {
                     "\t\ttry{\n" +
                     "\t\t\trpc((exec node from pnodeRun(getAllShare) where name =i)[0],clearTablePersistence,objByName(i))\n" +
                     "\t\t\t}catch(ex1){}\n" +
-                    "\t\trpc((exec node from pnodeRun(getAllShare) where name =i)[0],undef,i,SHARED)\n" +
+                    "\t\ttry{rpc((exec node from pnodeRun(getAllShare) where name =i)[0],undef,i,SHARED)}catch(ex2){}\n" +
                     "\t}\n" +
                     "\ttry{\n" +
                     "\t\tPST_DIR=rpc(getControllerAlias(),getDataNodeConfig{getNodeAlias()})['persistenceDir']\n" +
@@ -75,6 +55,7 @@ public class Prepare {
             DBConnection conn = new DBConnection();
             conn.connect(HOST, PORT, "admin", "123456");
            // conn.connect(HOST, port_list[i], "admin", "123456");
+            clearStreamingSQL(conn);
 
             conn.run("def clearStreamTable(){\n" +
                     "    a = getStreamingStat().pubTables\n" +
@@ -99,7 +80,7 @@ public class Prepare {
                     "\t\ttry{\n" +
                     "\t\t\trpc((exec node from pnodeRun(getAllShare) where name =i)[0],clearTablePersistence,objByName(i))\n" +
                     "\t\t\t}catch(ex1){}\n" +
-                    "\t\trpc((exec node from pnodeRun(getAllShare) where name =i)[0],undef,i,SHARED)\n" +
+                    "\t\ttry{rpc((exec node from pnodeRun(getAllShare) where name =i)[0],undef,i,SHARED)}catch(ex2){}\n" +
                     "\t}\n" +
                     "\ttry{\n" +
                     "\t\tPST_DIR=rpc(getControllerAlias(),getDataNodeConfig{getNodeAlias()})['persistenceDir']\n" +
@@ -108,6 +89,63 @@ public class Prepare {
                     "clearShare()");
             conn.run("try{dropStreamEngine(\"serInput\");\n}catch(ex){\n}\n");
         //}
+    }
+
+    /**
+     * Best-effort cleanup of all streaming SQL queries/tables. Besides the fixed historical names,
+     * it enumerates listStreamingSQLTables() so leftover unique table names from previous runs are
+     * also revoked. Every step is guarded so one broken registration cannot block the rest.
+     */
+    public static String[] uniqueSqlTableNames(String testName) {
+        String safe = testName == null ? "case" : testName.replaceAll("[^A-Za-z0-9_]", "_");
+        if (safe.length() > 24) {
+            safe = safe.substring(0, 16) + "_" + Integer.toHexString(safe.hashCode());
+        }
+        String suffix = "_" + safe + "_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        return new String[] { "sqlt1" + suffix, "sqlt2" + suffix };
+    }
+
+    public static void clearStreamingSQL(DBConnection conn) {
+        try {
+            conn.run("res = getStreamingSQLStatus()\n" +
+                    "for(sqlStream in res){\n" +
+                    "    try{unsubscribeStreamingSQL(, sqlStream.queryId)}catch(ex){print ex}\n" +
+                    "    try{revokeStreamingSQL(sqlStream.queryId)}catch(ex){print ex}\n" +
+                    "}\n" +
+                    "go;\n" +
+                    "try{revokeStreamingSQLTable(`sqlt1)}catch(ex){print ex}\n" +
+                    "try{revokeStreamingSQLTable(`sqlt2)}catch(ex){print ex}\n" +
+                    "try{revokeStreamingSQLTable(`bondFilter)}catch(ex){print ex}\n" +
+                    "try{revokeStreamingSQLTable(`bestBondQuotation)}catch(ex){print ex}");
+        } catch (Exception ignored) {
+        }
+        try {
+            BasicTable tables = (BasicTable) conn.run("listStreamingSQLTables()");
+            if (tables != null) {
+                for (int c = 0; c < tables.columns(); c++) {
+                    String columnName = tables.getColumnName(c);
+                    if (columnName == null)
+                        continue;
+                    String lower = columnName.toLowerCase();
+                    if (!lower.equals("name") && !lower.equals("tablename"))
+                        continue;
+                    Vector column = tables.getColumn(c);
+                    for (int r = 0; r < tables.rows(); r++) {
+                        try {
+                            Entity entity = column.get(r);
+                            if (entity == null)
+                                continue;
+                            String name = entity.getString();
+                            if (name == null || name.isEmpty())
+                                continue;
+                            conn.run("revokeStreamingSQLTable(\"" + name + "\")");
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public static void Preparedata(long count) throws IOException {
@@ -148,6 +186,10 @@ public class Prepare {
     }
 
     public static void Preparedata_keyTable(long count) throws IOException {
+        Preparedata_keyTable(count, "sqlt1", "sqlt2");
+    }
+
+    public static void Preparedata_keyTable(long count, String table1, String table2) throws IOException {
         String script = "login(`admin, `123456); \n" +
                 "n="+count+";\n" +
                 "id = take(\"A\"+string(1..300000), n) ;\n" +
@@ -180,8 +222,8 @@ public class Prepare {
                 "decimal32v = decimal32(rand(rand(-100..100, 1000)*0.23 join take(double(), 4), n), 3);\n" +
                 "decimal64v = decimal64(rand(rand(-100..100, 1000)*0.23 join take(double(), 4), n), 8);\n" +
                 "decimal128v = decimal128(rand(rand(-100..100, 1000)*0.23 join take(double(), 4), n), 10);\n" +
-                "share keyedTable(`id, id, tv, boolv, charv, shortv, intv, longv, doublev, floatv,  datev, monthv, timev, minutev, secondv, datetimev, timestampv, nanotimev, nanotimestampv,  stringv, datehourv, uuidv, ippaddrv, int128v, blobv, pointv, complexv, decimal32v, decimal64v,decimal128v) as t1;\n" +
-                "share keyedTable(`id, id, tv, boolv, charv, shortv, intv, longv, doublev, floatv,  datev, monthv, timev, minutev, secondv, datetimev, timestampv, nanotimev, nanotimestampv,  stringv, datehourv, uuidv, ippaddrv, int128v, blobv, pointv, complexv, decimal32v, decimal64v,decimal128v) as t2;\n";
+                "share keyedTable(`id, id, tv, boolv, charv, shortv, intv, longv, doublev, floatv,  datev, monthv, timev, minutev, secondv, datetimev, timestampv, nanotimev, nanotimestampv,  stringv, datehourv, uuidv, ippaddrv, int128v, blobv, pointv, complexv, decimal32v, decimal64v,decimal128v) as " + table1 + ";\n" +
+                "share keyedTable(`id, id, tv, boolv, charv, shortv, intv, longv, doublev, floatv,  datev, monthv, timev, minutev, secondv, datetimev, timestampv, nanotimev, nanotimestampv,  stringv, datehourv, uuidv, ippaddrv, int128v, blobv, pointv, complexv, decimal32v, decimal64v,decimal128v) as " + table2 + ";\n";
         DBConnection conn = new DBConnection();
         conn.connect(HOST,PORT,"admin","123456");
         conn.run(script);
@@ -411,7 +453,7 @@ public class Prepare {
         conn.run(script);
     }
 
-    public static void Preparedata_array_keyTable(long count1,long count2) throws IOException {
+    public static void Preparedata_array_keyTable(long count1,long count2, String table1, String table2) throws IOException {
         String script1 = "login(`admin, `123456); \n"+
                 "n = "+count1+";\n" +
                 "m = "+count2+";\n" +
@@ -443,8 +485,8 @@ public class Prepare {
                 "cdecimal32 = array(DECIMAL32(2)[]).append!(cut(decimal32(take(-100..100 join NULL, n) + 0.254, 3), m))\n" +
                 "cdecimal64 = array(DECIMAL64(7)[]).append!(cut(decimal64(take(-100..100 join NULL, n) + 0.25, 4), m))\n" +
                 "cdecimal128 = array(DECIMAL128(19)[]).append!(cut(decimal128(take(-100..100 join NULL, n) + 0.25, 5), m))\n" +
-                "share keyedTable(`id, id, tv, cbool, cchar, cshort, cint, clong, cdouble, cfloat, cdate, cmonth, ctime, cminute, csecond, cdatetime, ctimestamp, cnanotime, cnanotimestamp, cdatehour, cuuid, cipaddr, cint128, cpoint, ccomplex,  cdecimal32, cdecimal64, cdecimal128) as t1;\n" +
-                "share keyedTable(`id, id, tv, cbool, cchar, cshort, cint, clong, cdouble, cfloat, cdate, cmonth, ctime, cminute, csecond, cdatetime, ctimestamp, cnanotime, cnanotimestamp, cdatehour, cuuid, cipaddr, cint128, cpoint, ccomplex,  cdecimal32, cdecimal64, cdecimal128) as t2;\n" ;
+                "share keyedTable(`id, id, tv, cbool, cchar, cshort, cint, clong, cdouble, cfloat, cdate, cmonth, ctime, cminute, csecond, cdatetime, ctimestamp, cnanotime, cnanotimestamp, cdatehour, cuuid, cipaddr, cint128, cpoint, ccomplex,  cdecimal32, cdecimal64, cdecimal128) as " + table1 + ";\n" +
+                "share keyedTable(`id, id, tv, cbool, cchar, cshort, cint, clong, cdouble, cfloat, cdate, cmonth, ctime, cminute, csecond, cdatetime, ctimestamp, cnanotime, cnanotimestamp, cdatehour, cuuid, cipaddr, cint128, cpoint, ccomplex,  cdecimal32, cdecimal64, cdecimal128) as " + table2 + ";\n" ;
         DBConnection conn = new DBConnection();
         conn.connect(HOST,PORT,"admin","123456");
         conn.run(script1);

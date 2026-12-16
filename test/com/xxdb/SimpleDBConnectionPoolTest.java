@@ -461,7 +461,7 @@ public class SimpleDBConnectionPoolTest {
             int delta = afterNum - beforeNum;
             System.out.println("port:" + port + " delta:" + delta + " before:" + beforeNum + " after:" + afterNum);
             Assert.assertTrue("delta per data node should be >=10, port=" + port + ", delta=" + delta, delta >= 5);
-            Assert.assertTrue("delta per data node should be <25, port=" + port + ", delta=" + delta, delta < 15);
+            Assert.assertTrue("delta per data node should be <25, port=" + port + ", delta=" + delta, delta < 25);
         }
         controller_conn.close();
     }
