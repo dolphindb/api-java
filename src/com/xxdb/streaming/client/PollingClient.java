@@ -36,16 +36,19 @@ public class PollingClient extends AbstractClient {
 
     @Override
     protected boolean doReconnect(Site site) {
+        if (site == null)
+            return false;
         if (!AbstractClient.ifUseBackupSite) {
-            // not enable backupSite, use original logic.
             try {
                 log.info("PollingClient doReconnect: " + site.host + ":" + site.port);
                 Thread.sleep(1000);
-                BlockingQueue<List<IMessage>> queue = subscribeInternal(site.host, site.port, site.tableName, site.actionName, (MessageHandler) null, site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic, site.userName, site.passWord, site.msgAstable);
+                subscribeInternal(site.host, site.port, site.tableName, site.actionName, (MessageHandler) null,
+                        site.msgId + 1, true, site.filter, site.deserializer, site.allowExistTopic,
+                        site.userName, site.passWord, site.msgAstable, false);
                 log.info("Successfully reconnected and subscribed " + site.host + ":" + site.port + ":" + site.tableName);
-                topicPoller.setQueue(queue);
                 return true;
             } catch (Exception ex) {
+
                 Object[] hostPort = new Object[2];
                 if (getNewLeader(ex.getMessage(), hostPort)) {
                     log.warn("In reconnect: Got NotLeaderException, switch to leader node [" + hostPort[0] + ":" + hostPort[1] + "] for subscription");
@@ -181,8 +184,10 @@ public class PollingClient extends AbstractClient {
 
     @Override
     protected void unsubscribeInternal(String host, int port, String tableName, String actionName) throws IOException {
+        String requestedHost = host;
+        int requestedPort = port;
         synchronized (this) {
-            DBConnection dbConn = new DBConnection();
+            DBConnection dbConn = createControlDBConnection();
             if (!currentSiteIndexMap.isEmpty()) {
                 String topic = tableNameToTrueTopic.get( host + ":" + port + "/" + tableName + "/" + actionName);
                 Integer currentSiteIndex = currentSiteIndexMap.get(topic);
@@ -215,11 +220,8 @@ public class PollingClient extends AbstractClient {
             List<String> usr = users.get(tp);
             String user = usr.get(0);
             String pwd = usr.get(1);
-            if (!user.equals(""))
-                dbConn.connect(host, port, user, pwd);
-            else
-                dbConn.connect(host, port);
             try {
+                connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
                 String localIP = this.listeningHost;
                 if(localIP.equals(""))
                     localIP = dbConn.getLocalAddress().getHostAddress();
@@ -242,17 +244,18 @@ public class PollingClient extends AbstractClient {
 
                 queueManager.removeQueue(topic);
 
+                clearSubscriptionTracking(topic);
+                log.info("Successfully unsubscribed table " + fullTableName);
+            } catch (Exception ex) {
+                throw ex;
+            } finally {
+                dbConn.close();
                 // init backupSites related params.
                 if (AbstractClient.ifUseBackupSite) {
                     AbstractClient.ifUseBackupSite = false;
                     AbstractClient.subOnce = false;
                     AbstractClient.resubscribeInterval = 100;
                 }
-                log.info("Successfully unsubscribed table " + fullTableName);
-            } catch (Exception ex) {
-                throw ex;
-            } finally {
-                dbConn.close();
             }
         }
     }

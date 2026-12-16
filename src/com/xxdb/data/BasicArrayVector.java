@@ -530,23 +530,31 @@ public class BasicArrayVector extends AbstractVector {
 
 		if(offect > 0)
 		{
+			// Resume the row using the number of values actually written.
 			int rowStart = indexStart > 0 ? rowIndices[indexStart - 1] : 0;
 			int cellCount = rowIndices[indexStart] - rowStart;
-			int cellCountToSerialize = Math.min(out.remaining() / baseUnitLength_, cellCount - offect);
-			byteSent += valueVec.serialize(rowStart + offect, cellCount, numElementAndPartial.numElement, tempNumElementAndPartial, out);
-			if(cellCountToSerialize < cellCount - offect)
+			int remainingCellCount = cellCount - offect;
+			// An already-consumed null/empty placeholder completes without bytes.
+			if (remainingCellCount > 0)
 			{
-				numElementAndPartial.partial = offect + cellCountToSerialize;
-				return byteSent;
+				byteSent += valueVec.serialize(rowStart + offect, 0, remainingCellCount, tempNumElementAndPartial, out);
+				int serializedCellCount = tempNumElementAndPartial.numElement;
+				if (serializedCellCount <= 0)
+					throw new IOException("Unable to serialize remaining ArrayVector values at row " + indexStart);
+				if(serializedCellCount < remainingCellCount)
+				{
+					numElementAndPartial.partial = offect + serializedCellCount;
+					return byteSent;
+				}
 			}
-			else
-			{
-				--targetNumElement;
-				++numElementAndPartial.numElement;
-				++indexStart;
-			}
+			--targetNumElement;
+			++numElementAndPartial.numElement;
+			++indexStart;
 		}
 
+		// The resumed row has no header in this block. Exclude it when finding
+		// the value range for the new rows below.
+		int resumedRows = numElementAndPartial.numElement;
 		int remainingBytes = out.remaining() - 4;
 		int curCountBytes = 1;
 		int maxCount = 255;
@@ -570,7 +578,7 @@ public class BasicArrayVector extends AbstractVector {
 			{
 				byteRequired += i * curCountBytes;
 				curCountBytes *= 2;
-				maxCount = Math.min(Integer.MAX_VALUE, (111 << (8 * curCountBytes)) - 1);
+				maxCount = curCountBytes == 2 ? 0xffff : Integer.MAX_VALUE;
 			}
 			byteRequired += curCountBytes + curCount * baseUnitLength_;
 			if(byteRequired > remainingBytes)
@@ -604,8 +612,8 @@ public class BasicArrayVector extends AbstractVector {
 		if(i == 0)
 			return byteSent;
 
-		short rows = (short) i;
-		out.putShort(rows);
+		int rows = i;
+		out.putShort((short) rows);
 		out.put((byte)curCountBytes);
 		out.put((byte)0);
 		byteSent += 4;
@@ -627,7 +635,9 @@ public class BasicArrayVector extends AbstractVector {
 
 		byteSent += curCountBytes * i;
 		prestart = indexStart == 0 ? 0 : rowIndices[indexStart - 1];
-		int count = (indexStart + numElementAndPartial.numElement == 0 ? 0 : rowIndices[indexStart + numElementAndPartial.numElement - 1]) + numElementAndPartial.partial - prestart;
+		int completeRows = numElementAndPartial.numElement - resumedRows;
+		int valueEnd = completeRows == 0 ? prestart : rowIndices[indexStart + completeRows - 1];
+		int count = valueEnd - prestart + numElementAndPartial.partial;
 		int bytes;
 		bytes = valueVec.serialize(prestart, 0, count, tempNumElementAndPartial, out);
 		return byteSent + bytes;
@@ -661,7 +671,7 @@ public class BasicArrayVector extends AbstractVector {
 				{
 					byteRequest += (indiceCount - 1) * countBytes;
 					countBytes *= 2;
-					maxCount = Math.min(Integer.MAX_VALUE, (111 << (8 * countBytes)) - 1);
+					maxCount = countBytes == 2 ? 0xffff : Integer.MAX_VALUE;
 				}
 				curRows += index;
 				indiceCount++;

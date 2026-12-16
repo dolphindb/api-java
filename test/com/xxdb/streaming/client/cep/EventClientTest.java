@@ -40,12 +40,13 @@ public class EventClientTest {
 
     @After
     public  void after() throws IOException, InterruptedException {
-        conn.close();
         try{client.unsubscribe(HOST, PORT, "inputTable", "test1");}catch (Exception ex){}
         try{client.unsubscribe(HOST, PORT, "intput", "test1");}catch (Exception ex){}
         try{client.unsubscribe(HOST, PORT, "inputTable" ,"javaStreamingApi");}catch (Exception ex){}
         try{client.unsubscribe(HOST, PORT, "intput" ,"javaStreamingApi");}catch (Exception ex){}
         try{client.unsubscribe(HOST, PORT, "inputTable_1" ,"test1");}catch (Exception ex){}
+        try{client.close();}catch (Exception ex){}
+        try{conn.close();}catch (Exception ex){}
     }
 
     public static  EventMessageHandler handler = new EventMessageHandler() {
@@ -2141,5 +2142,53 @@ public class EventClientTest {
                 "false 2   \n" +
                 "true  3   \n" +
                 "true  4   \n", bt2.getString());
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_admin_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        subscribePrepare();
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_admin_getStreamingStat_pubTables", handler, -1, true, "admin", "123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_admin_getStreamingStat_pubTables\"");
+        Assert.assertEquals("admin",re.getColumn("authUser").getString(0));
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_admin_getStreamingStat_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_other_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        subscribePrepare();
+        PrepareUser("test1","123456");
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables", handler, -1, true, "test1", "123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_other_user_pubTables\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("test1",re.getColumn("authUser").getString(0));
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_user_authMode_scram_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        subscribePrepare();
+        PrepareUser_authMode("scramUser","123456","scram");
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_user_authMode_scram_pubTables", handler, -1, true, "scramUser", "123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"test_subscribe_user_authMode_scram_pubTables\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("scramUser",re.getColumn("authUser").getString(0));
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_user_authMode_scram_pubTables");
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_many_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        subscribePrepare();
+        PrepareUser("test1","123456");
+        PrepareUser("test2","123456");
+        PrepareUser("test3","123456");
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables1", handler, -1, true, "test1", "123456");
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables2", handler, -1, true, "test2", "123456");
+        client.subscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables3", handler, -1, true, "test3", "123456");
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\")");
+        System.out.println(re.getString());
+        Assert.assertEquals("[test1,test2,test3]",re.getColumn("authUser").getString());
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables1");
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables2");
+        client.unsubscribe(HOST, PORT, "inputTable", "test_subscribe_other_user_pubTables3");
     }
 }

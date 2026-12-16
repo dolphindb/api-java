@@ -2497,6 +2497,56 @@ public class DBConnectionTest {
         assertEquals(100, table.rows());
         assertEquals(2, table.columns());
     }
+
+    @Test
+    public void test_upload_bigArrayVector() throws IOException {
+        DBConnection conn = new DBConnection(false, false, true);
+        conn.connect(HOST, PORT, "admin", "123456");
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        Map<String, Entity> upload = new HashMap<String, Entity>();
+        upload.put("aj1035BigArrayVector", arrayVector);
+        conn.upload(upload);
+        BasicArrayVector result = (BasicArrayVector) conn.run("aj1035BigArrayVector");
+        BasicFloatVector srcRow = (BasicFloatVector) arrayVector.getVectorValue(0);
+        BasicFloatVector resRow = (BasicFloatVector) result.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(srcRow.getFloat(i), resRow.getFloat(i), 0.0f);
+        }
+    }
+
+    @Test
+    public void test_upload_table_with_bigArrayVector() throws IOException {
+        DBConnection conn = new DBConnection(false, false, true);
+        conn.connect(HOST, PORT, "admin", "123456");
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        List<Vector> columns = Arrays.asList(new BasicIntVector(new int[]{1}), arrayVector);
+        BasicTable table = new BasicTable(Arrays.asList("id", "value"), columns);
+        Map<String, Entity> upload = new HashMap<String, Entity>();
+        upload.put("aj1035BigArrayVectorTable", table);
+        conn.upload(upload);
+        BasicTable result = (BasicTable) conn.run("aj1035BigArrayVectorTable");
+        assertEquals(1, result.rows());
+        assertEquals(2, result.columns());
+        assertEquals(table.getColumn(0).getString(), result.getColumn(0).getString());
+        BasicArrayVector resultArray = (BasicArrayVector) result.getColumn("value");
+        BasicFloatVector srcRow = (BasicFloatVector) arrayVector.getVectorValue(0);
+        BasicFloatVector resRow = (BasicFloatVector) resultArray.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(srcRow.getFloat(i), resRow.getFloat(i), 0.0f);
+        }
+    }
     @Test
     public void Test_upload_table_any() throws IOException {
         String script = "ctime=take(2025.10.18T10:27:23.275..2025.10.10T10:27:23.275,9)\n" +
@@ -6249,5 +6299,111 @@ public void test_SSL() throws Exception {
         assertEquals("true", re1.getString());
         conn_leader.close();
         conn_follower.close();
+    }
+
+    private long runCost(boolean compress, boolean runCompress, int rows) throws Exception {
+        DBConnection conn = new DBConnection(false, false, compress);
+        conn.connect(HOST, PORT, "admin", "123456");
+        // 高冗余：整列同值，压缩率极高
+        String script = String.format(
+                "table(take(1.0, %d) as x, take(2024.01.01, %d) as d)", rows, rows);
+        conn.run(script,false,runCompress);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 5; r++) {
+            long t0 = System.nanoTime();
+            BasicTable bt = (BasicTable) conn.run(script,false,runCompress);
+            best = Math.min(best, System.nanoTime() - t0);
+        }
+        System.out.println("compress=" + compress + "," + "runCompress=" + runCompress + ", best=" + best / 1_000_000 + " ms");
+        conn.close();
+        return best;
+    }
+
+    @Test
+    public void Test_DBConnection_Compress_run_Compress() throws Exception {
+        long best1 = runCost(false,false, 5_000_000);
+        long best2 = runCost(false,true, 5_000_000);
+        long best3 = runCost(true,false, 5_000_000);
+        long best4 = runCost(true,true, 5_000_000);
+        assertEquals(true,best1 > best2);
+        assertEquals(true,best3 > best4);
+    }
+
+    private long runCost1(boolean compress, boolean runCompress,int rows) throws Exception {
+        DBConnection conn = new DBConnection(false, false, compress);
+        conn.connect(HOST, PORT, "admin", "123456");
+        // 高冗余：整列同值，压缩率极高
+        String script = String.format(
+                "table(take(1.0, %d) as x, take(2024.01.01, %d) as d)", rows, rows);
+        conn.run(script,false,runCompress);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 5; r++) {
+            long t0 = System.nanoTime();
+            conn.run(script,null,8,64,0,false,runCompress);
+            best = Math.min(best, System.nanoTime() - t0);
+        }
+        System.out.println("compress=" + compress + "," + "runCompress=" + runCompress + ", best=" + best / 1_000_000 + " ms");
+        conn.close();
+        return best;
+    }
+
+    @Test
+    public void Test_DBConnection_Compress_run_Compress_1() throws Exception {
+        long best1 = runCost1(false,false, 5_000_000);
+        long best2 = runCost1(false,true, 5_000_000);
+        long best3 = runCost1(true,false, 5_000_000);
+        long best4 = runCost1(true,true, 5_000_000);
+        assertEquals(true,best1 > best2);
+        assertEquals(true,best3 > best4);
+    }
+
+    private long runCost2(boolean runCompress,int rows) throws Exception {
+        DBConnection conn = new DBConnection();
+        conn.connect(HOST, PORT, "admin", "123456");
+        String script = String.format(
+                "table(take(1.0, %d) as x, take(2024.01.01, %d) as d)", rows, rows);
+        conn.run(script,false,runCompress);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 5; r++) {
+            long t0 = System.nanoTime();
+            BasicTable bt = (BasicTable) conn.run(script,false, runCompress);
+            best = Math.min(best, System.nanoTime() - t0);
+        }
+        System.out.println( "runCompress=" + runCompress + ", best=" + best / 1_000_000 + " ms");
+        conn.close();
+        return best;
+    }
+
+    @Test
+    public void Test_DBConnection_Compress_not_set_run_Compress() throws Exception {
+        long best1 = runCost2(false, 5_000_000);
+        long best2 = runCost2(true, 5_000_000);
+        assertEquals(true,best1 > best2);
+    }
+
+    private long tryRunCost(boolean compress, boolean runCompress,int rows) throws Exception {
+        DBConnection conn = new DBConnection(false, false, compress);
+        conn.connect(HOST, PORT, "admin", "123456");
+        String script = String.format(
+                "table(take(1.0, %d) as x, take(2024.01.01, %d) as d)", rows, rows);
+        conn.run(script,false,runCompress);
+        long best = Long.MAX_VALUE;
+        for (int r = 0; r < 5; r++) {
+            long t0 = System.nanoTime();
+            conn.tryRun(script,8,64,0,false,runCompress);
+            best = Math.min(best, System.nanoTime() - t0);
+        }
+        System.out.println("compress=" + compress + "," + "runCompress=" + runCompress + ", best=" + best / 1_000_000 + " ms");
+        conn.close();
+        return best;
+    }
+    @Test
+    public void Test_DBConnection_Compress_tryRun_Compress() throws Exception {
+        long best1 = tryRunCost(false,false, 5_000_000);
+        long best2 = tryRunCost(false,true, 5_000_000);
+        long best3 = tryRunCost(true,false, 5_000_000);
+        long best4 = tryRunCost(true,true, 5_000_000);
+        assertEquals(true,best1 > best2);
+        assertEquals(true,best3 > best4);
     }
 }

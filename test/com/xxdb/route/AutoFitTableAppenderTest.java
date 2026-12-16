@@ -3,6 +3,7 @@ package com.xxdb.route;
 import com.xxdb.DBConnection;
 import com.xxdb.ExclusiveDBConnectionPool;
 import com.xxdb.data.*;
+import com.xxdb.data.Vector;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -13,10 +14,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.YearMonth;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Random;
-import java.util.ResourceBundle;
+import java.util.*;
 
 import static com.xxdb.Prepare.PrepareUser_authMode;
 import static org.junit.Assert.assertEquals;
@@ -1115,6 +1113,35 @@ public class AutoFitTableAppenderTest {
         }
         conn.run("clear!(t)");
     }
+    @Test
+    public void test_AutoFitTableAppender_ArrayVector_BigSingleRow() throws Exception {
+        String script = "if(existsDatabase(\"dfs://testArrayVectorBig\")){ dropDatabase(\"dfs://testArrayVectorBig\") }\n" +
+                "db=database(\"dfs://testArrayVectorBig\",RANGE,int(1..10),,\"TSDB\")\n" +
+                "t = table(1000000:0,`cint`arr,[INT,FLOAT[]])\n" +
+                "pt = db.createPartitionedTable(t,`pt,`cint,,`cint)";
+        conn.run(script);
+        conn = new DBConnection(false,false,true);
+        conn.connect(HOST,PORT,"admin","123456");
+        AutoFitTableAppender appender = new AutoFitTableAppender("dfs://testArrayVectorBig","pt",conn);
+        int length = 20000;
+        float[] values = new float[length];
+        for (int i = 0; i < length; i++) {
+            values[i] = i;
+        }
+        BasicArrayVector arrayVector = new BasicArrayVector(new int[]{length}, new BasicFloatVector(values, false));
+        List<Vector> columns = Arrays.asList(new BasicIntVector(new int[]{1}), arrayVector);
+        BasicTable table = new BasicTable(Arrays.asList("id", "value"), columns);
+        appender.append(table);
+        BasicTable res = (BasicTable) conn.run("select * from loadTable(\"dfs://testArrayVectorBig\",\"pt\");");
+        assertEquals(1, res.rows());
+        BasicArrayVector resArray = (BasicArrayVector) res.getColumn(1);
+        BasicFloatVector resRow = (BasicFloatVector) resArray.getVectorValue(0);
+        assertEquals(length, resRow.rows());
+        for (int i = 0; i < length; i++) {
+            assertEquals(values[i], resRow.getFloat(i), 0.0f);
+        }
+    }
+
     @Test
     public void test_AutoFitTableAppender_ArrayVector_decimal() throws Exception {
         String script = "if(existsDatabase(\"dfs://testArrayVector\")){\n" +

@@ -6,6 +6,7 @@ import com.xxdb.streaming.client.IMessage;
 import com.xxdb.streaming.client.MessageHandler;
 import com.xxdb.streaming.client.ThreadedClient;
 import org.junit.*;
+import org.junit.rules.TestName;
 
 import java.io.IOException;
 import java.time.ZoneId;
@@ -15,6 +16,10 @@ import static com.xxdb.Prepare.*;
 import static java.lang.Thread.sleep;
 
 public class StreamingSQLClientTest {
+    private static String T1;
+    private static String T2;
+    @Rule
+    public TestName testName = new TestName();
     public static DBConnection conn;
     public static DBConnection conn1;
     static ResourceBundle bundle = ResourceBundle.getBundle("com/xxdb/setup/settings");
@@ -23,11 +28,14 @@ public class StreamingSQLClientTest {
 
     @BeforeClass
     public static void setUp() throws IOException {
-        try {clear_env_1();}catch (Exception e){}
+        try {clear_env();}catch (Exception e){}
     }
 
     @Before
     public void clear() throws IOException {
+        String[] names = uniqueSqlTableNames(testName.getMethodName());
+        T1 = names[0];
+        T2 = names[1];
         conn = new DBConnection();
         try {
             if (!conn.connect(HOST, PORT, "admin", "123456")) {
@@ -36,18 +44,7 @@ public class StreamingSQLClientTest {
         } catch (IOException ex) {
             ex.printStackTrace();
         }
-        try {clear_env();}catch (Exception e){}
-//        try{conn.run("login(`admin, `123456)\n" +
-//                "    res = getStreamingSQLStatus()\n" +
-//                "    for(sqlStream in res){\n" +
-//                "        try{unsubscribeStreamingSQL(, sqlStream.queryId)}catch(ex){print ex}\n" +
-//                "        try{revokeStreamingSQL(sqlStream.queryId)}catch(ex){print ex}\n" +
-//                "    }\n" +
-//                "    go;\n" +
-//                "    try{revokeStreamingSQLTable(`t1)}catch(ex){print ex}\n" +
-//                "    try{revokeStreamingSQLTable(`t2)}catch(ex){print ex}\n" +
-//                "    try{undef(`t1,SHARED)}catch(ex){print ex}\n" +
-//                "    try{undef(`t2,SHARED)}catch(ex){print ex}");}catch (Exception ex){}
+        clearStreamingSQL(conn);
     }
 
     @After
@@ -55,8 +52,8 @@ public class StreamingSQLClientTest {
         conn.close();
     }
     public static void Preparedata(String dataType) throws IOException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, "+dataType +"]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, "+dataType +"]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, "+dataType +"]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, "+dataType +"]) as " + T2 + ";";
         conn.run(script);
         DBConnection conn = new DBConnection();
         conn.connect(HOST,PORT,"admin","123456");
@@ -125,7 +122,7 @@ public class StreamingSQLClientTest {
                 "datehour = array(DATEHOUR[]).append!(cut(take(datehour(1..10 join NULL), n), m))\n" +
                 "ipaddr = array(IPADDR[]).append!(cut(take(ipaddr([\"192.168.100.10\", \"192.168.100.11\", \"192.168.100.14\", \"\"]), n), m))\n" +
                 "int128 = array(INT128[]).append!(cut(take(int128([\"e1671797c52e15f763380b45e841ec32\", \"e1671797c52e15f763380b45e841ec33\", \"e1671797c52e15f763380b45e841ec35\", \"\"]), n), m))\n" +
-                "complex = array(	COMPLEX[]).append!(cut(rand(complex(rand(100, 1000), rand(100, 1000)) join NULL, n), m))\n" +
+                "complex = array(COMPLEX[]).append!(cut(rand(complex(rand(100, 1000), rand(100, 1000)) join NULL, n), m))\n" +
                 "point = array(POINT[]).append!(cut(rand(point(rand(100, 1000), rand(100, 1000)) join NULL, n), m))\n" +
                 "decimal32 = array(DECIMAL32(2)[]).append!(cut(decimal32(take(-100..100 join NULL, n) + 0.254, 3), m))\n" +
                 "decimal64 = array(DECIMAL64(7)[]).append!(cut(decimal64(take(-100..100 join NULL, n) + 0.25, 4), m))\n" +
@@ -179,7 +176,7 @@ public class StreamingSQLClientTest {
         String re = null;
         try{
             StreamingSQLClient streamingSQLClient = new StreamingSQLClient("erer", PORT, "admin","123456");
-            streamingSQLClient.declareStreamingSQLTable("t1");
+            streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         }catch(Exception e){
             re = e.getMessage();
         }
@@ -192,7 +189,7 @@ public class StreamingSQLClientTest {
         String re = null;
         try{
             StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, -1, "admin","123456");
-            streamingSQLClient.declareStreamingSQLTable("t1");
+            streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         }catch(Exception e){
             re = e.getMessage();
         }
@@ -200,8 +197,8 @@ public class StreamingSQLClientTest {
 
         String re1 = null;
         try{
-            StreamingSQLClient streamingSQLClient= new StreamingSQLClient(HOST, 8888, "admin","123456");
-            streamingSQLClient.declareStreamingSQLTable("t1");
+            StreamingSQLClient streamingSQLClient= new StreamingSQLClient(HOST, 18888, "admin","123456");
+            streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         }catch(Exception e){
             re1 = e.getMessage();
         }
@@ -268,8 +265,8 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_sqlQuery_null() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
         String re = null;
         try{
             String id1 = streamingSQLClient.registerStreamingSQL(null);
@@ -290,11 +287,11 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_sqlQuery_error() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
         String re = null;
         try{
-            String id1 = streamingSQLClient.registerStreamingSQL("select * from t1 where aa = 1");
+            String id1 = streamingSQLClient.registerStreamingSQL("select * from " + T1 + " where aa = 1");
         }catch(Exception e){
             re = e.getMessage();
         }
@@ -305,9 +302,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_queryId_null() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"");
         String id2 = streamingSQLClient.registerStreamingSQL(sqlStr1,null);
         Assert.assertNotNull(id1);
@@ -319,7 +316,7 @@ public class StreamingSQLClientTest {
         Assert.assertNotNull(re1.getColumn("registerTime").get(0).getString());
         Assert.assertEquals("SQL_REGISTERED", re1.getColumn("status").get(0).getString());
         Assert.assertEquals(sqlStr1, re1.getColumn("sqlQuery").get(0).getString());
-        Assert.assertEquals("t2,t1", re1.getColumn("involvedTables").get(0).getString());
+        Assert.assertEquals("" + T2 + "," + T1 + "", re1.getColumn("involvedTables").get(0).getString());
         Assert.assertEquals("", re1.getColumn("lastErrorMessage").get(0).getString());
 
         BasicTable re2 = streamingSQLClient.getStreamingSQLStatus(id2);
@@ -328,7 +325,7 @@ public class StreamingSQLClientTest {
         Assert.assertNotNull(re2.getColumn("registerTime").get(0).getString());
         Assert.assertEquals("SQL_REGISTERED", re2.getColumn("status").get(0).getString());
         Assert.assertEquals(sqlStr1, re2.getColumn("sqlQuery").get(0).getString());
-        Assert.assertEquals("t2,t1", re2.getColumn("involvedTables").get(0).getString());
+        Assert.assertEquals("" + T2 + "," + T1 + "", re2.getColumn("involvedTables").get(0).getString());
         Assert.assertEquals("", re2.getColumn("lastErrorMessage").get(0).getString());
 
         streamingSQLClient.revokeStreamingSQL(id1);
@@ -339,9 +336,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_queryId_exist() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb");
         String id2 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb");
         Assert.assertNotNull(id1);
@@ -358,9 +355,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_logTableCacheSize_negative() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String re = null;
         try{
             String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb",-100);
@@ -382,14 +379,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_logTableCacheSize_MIN_VALUE() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb",Integer.MIN_VALUE);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
 
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -401,14 +398,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_registerStreamingSQL_logTableCacheSize_10000() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1, 10000);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
 
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -432,9 +429,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_revokeStreamingSQL_repeatedly() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         streamingSQLClient.revokeStreamingSQL(id1);
         String re = null;
@@ -492,18 +489,18 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_subscribeStreamingSQL_memory_table() throws IOException, InterruptedException {
-        String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" ;
+        String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" ;
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
 
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -514,21 +511,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_batchSize_lt0() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,-100,1);
-        writer_data(8192,"t1","double");
-        writer_data(8192,"t2","double");
+        writer_data(8192,"" + T1 + "","double");
+        writer_data(8192,"" + T2 + "","double");
 
         Thread.sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -537,21 +534,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_throttle_lt0() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,-1);
-        writer_data(8192,"t1","double");
-        writer_data(8192,"t2","double");
+        writer_data(8192,"" + T1 + "","double");
+        writer_data(8192,"" + T2 + "","double");
 
         sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -560,21 +557,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_batchSize_throttle() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,10000,1);
-        writer_data(8192,"t1","double");
-        writer_data(8192,"t2","double");
+        writer_data(8192,"" + T1 + "","double");
+        writer_data(8192,"" + T2 + "","double");
 
         Thread.sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -583,21 +580,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_batchSize_1000000_throttle() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1000000,1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
 
         Thread.sleep(1200);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -606,22 +603,22 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_batchSize_100_throttle_100() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,100,100);
-        writer_data(99,"t1","double");
-        writer_data(99,"t2","double");
+        writer_data(99,"" + T1 + "","double");
+        writer_data(99,"" + T2 + "","double");
         System.out.println(bt.rows());
         System.out.println(streamingSQLClient.getStreamingSQLSubscriptionInfo(id1).getString());
         sleep(2000);
         Assert.assertEquals(0, bt.rows());
         conn.run("n=1\n" +
                 "data = table(take(\"A\"+string(100..100000), n) as id, timestamp(2025.09.26T12:36:23.438+1..n) as timestamp, double(rand(rand(-100..100, 1000)*0.23, n) as value));\n" +
-                "t1.append!(data)\n" +
-                "t2.append!(data)");
+                "" + T1 + ".append!(data)\n" +
+                "" + T2 + ".append!(data)");
         sleep(500);
         System.out.println(bt.getString());
         System.out.println(streamingSQLClient.getStreamingSQLSubscriptionInfo(id1).getString());
@@ -634,22 +631,22 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_BatchSize_lt0_throttle_lt0() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,-1,-1);
         sleep(100);
         Assert.assertEquals(0, bt.rows());
-        writer_data(1,"t1","double");
-        writer_data(1,"t2","double");
+        writer_data(1,"" + T1 + "","double");
+        writer_data(1,"" + T2 + "","double");
         sleep(200);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
         Assert.assertEquals(1, bt.rows());
-        writer_data(2,"t1","double");
-        writer_data(2,"t2","double");
+        writer_data(2,"" + T1 + "","double");
+        writer_data(2,"" + T2 + "","double");
         sleep(200);
         BasicTable ex1 = (BasicTable)conn.run(sqlStr1);
         checkData(ex1, bt);
@@ -661,9 +658,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_msg_null() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,10,1);
@@ -679,15 +676,15 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_basic() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
         streamingSQLClient.isClose();
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
         sleep(1000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -701,14 +698,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_null() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
         sleep(1000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -720,15 +717,15 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_subscribeStreamingSQL_table_have_data() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DECIMAL32(5)]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DECIMAL32(5)]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DECIMAL32(5)]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DECIMAL32(5)]) as " + T2 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        writer_data_decimal("t1");
-        writer_data_decimal("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        writer_data_decimal("" + T1 + "");
+        writer_data_decimal("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -744,13 +741,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_int() throws IOException, InterruptedException {
         Preparedata("INT");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","int");
-        writer_data(100,"t2","int");
+        writer_data(100,"" + T1 + "","int");
+        writer_data(100,"" + T2 + "","int");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -761,13 +758,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_bool() throws IOException, InterruptedException {
         Preparedata("BOOL");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","bool");
-        writer_data(100,"t2","bool");
+        writer_data(100,"" + T1 + "","bool");
+        writer_data(100,"" + T2 + "","bool");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -778,13 +775,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_char() throws IOException, InterruptedException {
         Preparedata("CHAR");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","char");
-        writer_data(100,"t2","char");
+        writer_data(100,"" + T1 + "","char");
+        writer_data(100,"" + T2 + "","char");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -795,13 +792,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_short() throws IOException, InterruptedException {
         Preparedata("SHORT");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","short");
-        writer_data(100,"t2","short");
+        writer_data(100,"" + T1 + "","short");
+        writer_data(100,"" + T2 + "","short");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -812,13 +809,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_long() throws IOException, InterruptedException {
         Preparedata("LONG");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","long");
-        writer_data(100,"t2","long");
+        writer_data(100,"" + T1 + "","long");
+        writer_data(100,"" + T2 + "","long");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -829,13 +826,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_double() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","double");
-        writer_data(100,"t2","double");
+        writer_data(100,"" + T1 + "","double");
+        writer_data(100,"" + T2 + "","double");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -846,13 +843,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_float() throws IOException, InterruptedException {
         Preparedata("FLOAT");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","float");
-        writer_data(100,"t2","float");
+        writer_data(100,"" + T1 + "","float");
+        writer_data(100,"" + T2 + "","float");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -863,13 +860,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_date() throws IOException, InterruptedException {
         Preparedata("DATE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","date");
-        writer_data(100,"t2","date");
+        writer_data(100,"" + T1 + "","date");
+        writer_data(100,"" + T2 + "","date");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -880,13 +877,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_month() throws IOException, InterruptedException {
         Preparedata("MONTH");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","month");
-        writer_data(100,"t2","month");
+        writer_data(100,"" + T1 + "","month");
+        writer_data(100,"" + T2 + "","month");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -897,13 +894,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_time() throws IOException, InterruptedException {
         Preparedata("TIME");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","time");
-        writer_data(100,"t2","time");
+        writer_data(100,"" + T1 + "","time");
+        writer_data(100,"" + T2 + "","time");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -914,13 +911,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_minute() throws IOException, InterruptedException {
         Preparedata("MINUTE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","minute");
-        writer_data(100,"t2","minute");
+        writer_data(100,"" + T1 + "","minute");
+        writer_data(100,"" + T2 + "","minute");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -931,13 +928,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_second() throws IOException, InterruptedException {
         Preparedata("SECOND");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","second");
-        writer_data(100,"t2","second");
+        writer_data(100,"" + T1 + "","second");
+        writer_data(100,"" + T2 + "","second");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -948,13 +945,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_datetime() throws IOException, InterruptedException {
         Preparedata("DATETIME");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","datetime");
-        writer_data(100,"t2","datetime");
+        writer_data(100,"" + T1 + "","datetime");
+        writer_data(100,"" + T2 + "","datetime");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -965,13 +962,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_timestamp() throws IOException, InterruptedException {
         Preparedata("TIMESTAMP");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","timestamp1");
-        writer_data(100,"t2","timestamp1");
+        writer_data(100,"" + T1 + "","timestamp1");
+        writer_data(100,"" + T2 + "","timestamp1");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -982,13 +979,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_nanotime() throws IOException, InterruptedException {
         Preparedata("NANOTIME");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","nanotime");
-        writer_data(100,"t2","nanotime");
+        writer_data(100,"" + T1 + "","nanotime");
+        writer_data(100,"" + T2 + "","nanotime");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -999,13 +996,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_nanotimestamp() throws IOException, InterruptedException {
         Preparedata("NANOTIMESTAMP");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","nanotimestamp");
-        writer_data(100,"t2","nanotimestamp");
+        writer_data(100,"" + T1 + "","nanotimestamp");
+        writer_data(100,"" + T2 + "","nanotimestamp");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1016,13 +1013,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_symbol() throws IOException, InterruptedException {
         Preparedata("SYMBOL");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","symbol");
-        writer_data(100,"t2","symbol");
+        writer_data(100,"" + T1 + "","symbol");
+        writer_data(100,"" + T2 + "","symbol");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1033,13 +1030,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_string() throws IOException, InterruptedException {
         Preparedata("STRING");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","string");
-        writer_data(100,"t2","string");
+        writer_data(100,"" + T1 + "","string");
+        writer_data(100,"" + T2 + "","string");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1050,13 +1047,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_uuid() throws IOException, InterruptedException {
         Preparedata("UUID");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","uuid");
-        writer_data(100,"t2","uuid");
+        writer_data(100,"" + T1 + "","uuid");
+        writer_data(100,"" + T2 + "","uuid");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1067,13 +1064,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_datehour() throws IOException, InterruptedException {
         Preparedata("DATEHOUR");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","datehour");
-        writer_data(100,"t2","datehour");
+        writer_data(100,"" + T1 + "","datehour");
+        writer_data(100,"" + T2 + "","datehour");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1084,13 +1081,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_ipaddr() throws IOException, InterruptedException {
         Preparedata("IPADDR");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","ippaddr");
-        writer_data(100,"t2","ippaddr");
+        writer_data(100,"" + T1 + "","ippaddr");
+        writer_data(100,"" + T2 + "","ippaddr");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1101,13 +1098,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_int128() throws IOException, InterruptedException {
         Preparedata("INT128");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","int128");
-        writer_data(100,"t2","int128");
+        writer_data(100,"" + T1 + "","int128");
+        writer_data(100,"" + T2 + "","int128");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1118,13 +1115,13 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_BLOB() throws IOException, InterruptedException {
         Preparedata("BLOB");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","blob");
-        writer_data(100,"t2","blob");
+        writer_data(100,"" + T1 + "","blob");
+        writer_data(100,"" + T2 + "","blob");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1135,14 +1132,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_complex() throws IOException, InterruptedException {
         Preparedata("COMPLEX");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value  FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value  FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","complex");
-        writer_data(100,"t2","complex");
+        writer_data(100,"" + T1 + "","complex");
+        writer_data(100,"" + T2 + "","complex");
         sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -1155,14 +1152,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_dataType_point() throws IOException, InterruptedException {
         Preparedata("POINT");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id,t1.value as t1_value, t2.value as t2_value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id," + T1 + ".value as sqlt1_value, " + T2 + ".value as sqlt2_value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data(100,"t1","point");
-        writer_data(100,"t2","point");
+        writer_data(100,"" + T1 + "","point");
+        writer_data(100,"" + T2 + "","point");
         sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -1176,8 +1173,8 @@ public class StreamingSQLClientTest {
         String script = "colName=[\"id\",\"col0\",\"col1\",\"col2\",\"col3\",\"col4\",\"col5\"]\n" +
                 "colType=[\"INT\",\"DECIMAL32(4)\",\"DECIMAL64(4)\",\"DECIMAL128(4)\",\"DECIMAL32(0)\",\"DECIMAL64(0)\",\"DECIMAL128(0)\"]\n" +
                 "tmp = table(100:0, colName, colType);\n" +
-                "share keyedTable(`id,100:0, colName, colType) as t1;\n" +
-                "share keyedTable(`id,100:0, colName, colType) as t2;";
+                "share keyedTable(`id,100:0, colName, colType) as " + T1 + ";\n" +
+                "share keyedTable(`id,100:0, colName, colType) as " + T2 + ";";
         conn.run(script);
         String script1 ="insert into tmp values(1, NULL, NULL, NULL, NULL, NULL, NULL);\n" +
                 "insert into tmp values(2,2.2222,3.3333,4.4444,5.5555,6.6666,7.6666);\n" +
@@ -1187,12 +1184,12 @@ public class StreamingSQLClientTest {
                 "insert into tmp values(6,0,0,0,0,0,0);\n" +
                 "insert into tmp values(7,-99999.9999,-9999999999999.9999,-999999999999999999999999999999999.9999,-999999999,999999999999999999,-9999999999999999999999999999999999999);\n" +
                 "insert into tmp values(9,-0.999,-0.999,-1.0001000000000000000000000002,-999999999,999999999999999999,-0.1001000000000000000000000002);\n" +
-                "t1.append!(tmp)\n" +
-                "t2.append!(tmp)";
+                "" + T1 + ".append!(tmp)\n" +
+                "" + T2 + ".append!(tmp)";
                 StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.col0, t1.col1, t1.col2, t1.col3, t1.col4, t1.col5 FROM t1 INNER JOIN t2 ON t1.id = t2.id order by id";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".col0, " + T1 + ".col1, " + T1 + ".col2, " + T1 + ".col3, " + T1 + ".col4, " + T1 + ".col5 FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".id = " + T2 + ".id order by id";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -1209,14 +1206,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_bool() throws IOException, InterruptedException {
         Preparedata("BOOL[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","bool");
-        writerdata_array(100,5,"t2","bool");
+        writerdata_array(100,5,"" + T1 + "","bool");
+        writerdata_array(100,5,"" + T2 + "","bool");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1226,14 +1223,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_char() throws IOException, InterruptedException {
         Preparedata("CHAR[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","char");
-        writerdata_array(100,5,"t2","char");
+        writerdata_array(100,5,"" + T1 + "","char");
+        writerdata_array(100,5,"" + T2 + "","char");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1243,14 +1240,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_short() throws IOException, InterruptedException {
         Preparedata("SHORT[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","short");
-        writerdata_array(100,5,"t2","short");
+        writerdata_array(100,5,"" + T1 + "","short");
+        writerdata_array(100,5,"" + T2 + "","short");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1260,14 +1257,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_int() throws IOException, InterruptedException {
         Preparedata("INT[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","int");
-        writerdata_array(100,5,"t2","int");
+        writerdata_array(100,5,"" + T1 + "","int");
+        writerdata_array(100,5,"" + T2 + "","int");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1277,14 +1274,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_long() throws IOException, InterruptedException {
         Preparedata("LONG[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","long");
-        writerdata_array(100,5,"t2","long");
+        writerdata_array(100,5,"" + T1 + "","long");
+        writerdata_array(100,5,"" + T2 + "","long");
         Thread.sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1294,14 +1291,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_double() throws IOException, InterruptedException {
         Preparedata("DOUBLE[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","double");
-        writerdata_array(100,5,"t2","double");
+        writerdata_array(100,5,"" + T1 + "","double");
+        writerdata_array(100,5,"" + T2 + "","double");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1311,14 +1308,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_float() throws IOException, InterruptedException {
         Preparedata("FLOAT[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","float");
-        writerdata_array(100,5,"t2","float");
+        writerdata_array(100,5,"" + T1 + "","float");
+        writerdata_array(100,5,"" + T2 + "","float");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1328,14 +1325,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_date() throws IOException, InterruptedException {
         Preparedata("DATE[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","date");
-        writerdata_array(100,5,"t2","date");
+        writerdata_array(100,5,"" + T1 + "","date");
+        writerdata_array(100,5,"" + T2 + "","date");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1345,14 +1342,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_month() throws IOException, InterruptedException {
         Preparedata("MONTH[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","month");
-        writerdata_array(100,5,"t2","month");
+        writerdata_array(100,5,"" + T1 + "","month");
+        writerdata_array(100,5,"" + T2 + "","month");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1362,14 +1359,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_time() throws IOException, InterruptedException {
         Preparedata("TIME[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","time");
-        writerdata_array(100,5,"t2","time");
+        writerdata_array(100,5,"" + T1 + "","time");
+        writerdata_array(100,5,"" + T2 + "","time");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1379,14 +1376,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_minute() throws IOException, InterruptedException {
         Preparedata("MINUTE[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","minute");
-        writerdata_array(100,5,"t2","minute");
+        writerdata_array(100,5,"" + T1 + "","minute");
+        writerdata_array(100,5,"" + T2 + "","minute");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1396,14 +1393,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_second() throws IOException, InterruptedException {
         Preparedata("SECOND[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","second");
-        writerdata_array(100,5,"t2","second");
+        writerdata_array(100,5,"" + T1 + "","second");
+        writerdata_array(100,5,"" + T2 + "","second");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1413,14 +1410,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_datetime() throws IOException, InterruptedException {
         Preparedata("DATETIME[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","datetime");
-        writerdata_array(100,5,"t2","datetime");
+        writerdata_array(100,5,"" + T1 + "","datetime");
+        writerdata_array(100,5,"" + T2 + "","datetime");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1430,14 +1427,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_timestamp() throws IOException, InterruptedException {
         Preparedata("TIMESTAMP[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","timestamp1");
-        writerdata_array(100,5,"t2","timestamp1");
+        writerdata_array(100,5,"" + T1 + "","timestamp1");
+        writerdata_array(100,5,"" + T2 + "","timestamp1");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1447,14 +1444,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_nanotime() throws IOException, InterruptedException {
         Preparedata("NANOTIME[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","nanotime");
-        writerdata_array(100,5,"t2","nanotime");
+        writerdata_array(100,5,"" + T1 + "","nanotime");
+        writerdata_array(100,5,"" + T2 + "","nanotime");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1464,14 +1461,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_nanotimestamp() throws IOException, InterruptedException {
         Preparedata("NANOTIMESTAMP[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","nanotimestamp");
-        writerdata_array(100,5,"t2","nanotimestamp");
+        writerdata_array(100,5,"" + T1 + "","nanotimestamp");
+        writerdata_array(100,5,"" + T2 + "","nanotimestamp");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1481,14 +1478,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_uuid() throws IOException, InterruptedException {
         Preparedata("UUID[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","uuid");
-        writerdata_array(100,5,"t2","uuid");
+        writerdata_array(100,5,"" + T1 + "","uuid");
+        writerdata_array(100,5,"" + T2 + "","uuid");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1498,14 +1495,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_datehour() throws IOException, InterruptedException {
         Preparedata("DATEHOUR[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","datehour");
-        writerdata_array(100,5,"t2","datehour");
+        writerdata_array(100,5,"" + T1 + "","datehour");
+        writerdata_array(100,5,"" + T2 + "","datehour");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1515,14 +1512,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_ipaddr() throws IOException, InterruptedException {
         Preparedata("IPADDR[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","ipaddr");
-        writerdata_array(100,5,"t2","ipaddr");
+        writerdata_array(100,5,"" + T1 + "","ipaddr");
+        writerdata_array(100,5,"" + T2 + "","ipaddr");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1532,14 +1529,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_int128() throws IOException, InterruptedException {
         Preparedata("INT128[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","int128");
-        writerdata_array(100,5,"t2","int128");
+        writerdata_array(100,5,"" + T1 + "","int128");
+        writerdata_array(100,5,"" + T2 + "","int128");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1549,14 +1546,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_complex() throws IOException, InterruptedException {
         Preparedata("COMPLEX[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","complex");
-        writerdata_array(100,5,"t2","complex");
+        writerdata_array(100,5,"" + T1 + "","complex");
+        writerdata_array(100,5,"" + T2 + "","complex");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1566,14 +1563,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_point() throws IOException, InterruptedException {
         Preparedata("POINT[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","point");
-        writerdata_array(100,5,"t2","point");
+        writerdata_array(100,5,"" + T1 + "","point");
+        writerdata_array(100,5,"" + T2 + "","point");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1583,15 +1580,15 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_decimal32() throws IOException, InterruptedException {
         Preparedata("DECIMAL32(2)[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
         Assert.assertEquals(0, bt.rows());
-        writerdata_array(100,5,"t1","decimal32");
-        writerdata_array(100,5,"t2","decimal32");
+        writerdata_array(100,5,"" + T1 + "","decimal32");
+        writerdata_array(100,5,"" + T2 + "","decimal32");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1601,14 +1598,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_decimal64() throws IOException, InterruptedException {
         Preparedata("DECIMAL64(7)[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","decimal64");
-        writerdata_array(100,5,"t2","decimal64");
+        writerdata_array(100,5,"" + T1 + "","decimal64");
+        writerdata_array(100,5,"" + T2 + "","decimal64");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1618,14 +1615,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_array_decimal128() throws IOException, InterruptedException {
         Preparedata("DECIMAL128(19)[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","decimal128");
-        writerdata_array(100,5,"t2","decimal128");
+        writerdata_array(100,5,"" + T1 + "","decimal128");
+        writerdata_array(100,5,"" + T2 + "","decimal128");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         checkData(ex, bt);
@@ -1634,18 +1631,18 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_subscribeStreamingSQL_any() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, ANY]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, ANY]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, ANY]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, ANY]) as " + T2 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time,t1.value FROM t1 FULL JOIN t2 ON t1.id=t2.id";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time," + T1 + ".value FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writer_data_array("t1");
-        writer_data_array("t2");
+        writer_data_array("" + T1 + "");
+        writer_data_array("" + T2 + "");
         sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -1657,12 +1654,12 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_any_scalar() throws IOException, InterruptedException {
         DBConnection conn = new DBConnection();
         conn.connect(HOST, PORT, "admin", "123456");
-        String script = "share keyedTable(`bondcode, 1:0, `quotetime`bondcode`lastquotetime`cany1`cany2, [TIMESTAMP, SYMBOL,TIMESTAMP, ANY, ANY]) as t1;";
+        String script = "share keyedTable(`bondcode, 1:0, `quotetime`bondcode`lastquotetime`cany1`cany2, [TIMESTAMP, SYMBOL,TIMESTAMP, ANY, ANY]) as " + T1 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin", "123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         // 注册流式 SQL
-        String sqlStr1 = "SELECT quotetime, bondcode, lastquotetime, cany1, cany2 FROM t1" ;
+        String sqlStr1 = "SELECT quotetime, bondcode, lastquotetime, cany1, cany2 FROM " + T1 + "" ;
         String queryId = streamingSQLClient.registerStreamingSQL(sqlStr1);
         // 订阅流式 SQL
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(queryId);
@@ -1671,7 +1668,7 @@ public class StreamingSQLClientTest {
                 "lastquotetime=take(2025.10.18T10:27:23.375..2025.10.10T10:27:23.375,1)\n" +
                 "cany=array(ANY,0).append!(1000)\n" +
                 "tmp = table(quotetime, bondcode, lastquotetime, cany as cany1,cany as cany2);\n" +
-                "t1.append!(tmp)\n";
+                "" + T1 + ".append!(tmp)\n";
         conn.run(script1);
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -1683,12 +1680,12 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_any_all_dataform() throws IOException, InterruptedException {
         DBConnection conn = new DBConnection();
         conn.connect(HOST, PORT, "admin", "123456");
-        String script = "share keyedTable(`bondcode, 1:0, `quotetime`bondcode`lastquotetime`cany1`cany2, [TIMESTAMP, SYMBOL,TIMESTAMP, ANY, ANY]) as t1;";
+        String script = "share keyedTable(`bondcode, 1:0, `quotetime`bondcode`lastquotetime`cany1`cany2, [TIMESTAMP, SYMBOL,TIMESTAMP, ANY, ANY]) as " + T1 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin", "123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         // 注册流式 SQL
-        String sqlStr1 = "SELECT quotetime, bondcode, lastquotetime, cany1, cany2 FROM t1" ;
+        String sqlStr1 = "SELECT quotetime, bondcode, lastquotetime, cany1, cany2 FROM " + T1 + "" ;
         String queryId = streamingSQLClient.registerStreamingSQL(sqlStr1);
         // 订阅流式 SQL
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(queryId);
@@ -1697,7 +1694,7 @@ public class StreamingSQLClientTest {
                 "lastquotetime=take(2025.10.18T10:27:23.375..2025.10.10T10:27:23.375,9)\n" +
                 "cany=array(ANY,0).append!(1000).append!(`www`qqq).append!(matrix([1 2 3, 4 5 6])).append!(set(1 2)).append!(100:11).append!(table(`qa`ws`ed as id)).append!(dict(`aaa11`bbb22, [dict(`p1`p2, `1`2, true), dict(`p11`p22, `100`200, true)])).append!((100, `11)).append!( [[`1a,`a1]].setColumnarTuple!())\n" +
                 "tmp = table(quotetime, bondcode, lastquotetime, cany as cany1,cany as cany2);\n" +
-                "t1.append!(tmp)\n";
+                "" + T1 + ".append!(tmp)\n";
         conn.run(script1);
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
@@ -1708,18 +1705,18 @@ public class StreamingSQLClientTest {
     }
     @Test
     public void test_StreamingSQLClient_getStreamingSQLStatus() throws IOException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" +
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" +
                 "share table(1:0, `id`value, [SYMBOL, DOUBLE]) as Receive;";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         String id2 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt1 = streamingSQLClient.subscribeStreamingSQL(id1);
-        BasicTable bt2 = streamingSQLClient.subscribeStreamingSQL(id2);
+        BasicTable bsqlt2 = streamingSQLClient.subscribeStreamingSQL(id2);
         BasicTable re = streamingSQLClient.getStreamingSQLStatus();
         BasicTable ex = (BasicTable)conn.run("getStreamingSQLStatus()");
         checkData(ex, re);
@@ -1731,18 +1728,18 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_getStreamingSQLStatus_queryId_null() throws IOException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" +
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" +
                 "share table(1:0, `id`value, [SYMBOL, DOUBLE]) as Receive;";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         String id2 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt1 = streamingSQLClient.subscribeStreamingSQL(id1);
-        BasicTable bt2 = streamingSQLClient.subscribeStreamingSQL(id2);
+        BasicTable bsqlt2 = streamingSQLClient.subscribeStreamingSQL(id2);
         BasicTable re = streamingSQLClient.getStreamingSQLStatus(null);
         BasicTable ex = (BasicTable)conn.run("getStreamingSQLStatus()");
         checkData(ex, re);
@@ -1754,14 +1751,14 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_getStreamingSQLStatus_queryId() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" +
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" +
                 "share table(1:0, `id`value, [SYMBOL, DOUBLE]) as Receive;";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         String id2 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -1777,44 +1774,44 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_revokeStreamingSQLTable() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
         BasicTable re1 = (BasicTable)conn.run("listStreamingSQLTables()");
         Assert.assertEquals(true, re1.getString().contains("\n" +
-                "t1 "));
-        streamingSQLClient.revokeStreamingSQLTable("t1");
+                "" + T1 + " "));
+        streamingSQLClient.revokeStreamingSQLTable("" + T1 + "");
         BasicTable re2 = (BasicTable)conn.run("listStreamingSQLTables()");
         Assert.assertEquals(false, re2.getString().contains("\n" +
-                "t1 "));
+                "" + T1 + " "));
     }
 
     @Test
     public void test_StreamingSQLClient_listStreamingSQLTables() throws IOException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" +
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" +
                 "share table(1:0, `id`value, [SYMBOL, DOUBLE]) as Receive;";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
         BasicTable re = streamingSQLClient.listStreamingSQLTables();
         BasicTable ex = (BasicTable)conn.run("listStreamingSQLTables()");
         checkData(ex, re);
-        streamingSQLClient.revokeStreamingSQLTable("t1");
-        streamingSQLClient.revokeStreamingSQLTable("t2");
+        streamingSQLClient.revokeStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.revokeStreamingSQLTable("" + T2 + "");
     }
 
     @Test
     public void test_StreamingSQLClient_unsubscribeStreamingSQL() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -1823,13 +1820,13 @@ public class StreamingSQLClientTest {
 
     @Test
     public void test_StreamingSQLClient_unsubscribeStreamingSQL_repeatedly() throws IOException, InterruptedException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -1840,18 +1837,18 @@ public class StreamingSQLClientTest {
         }catch(Exception e){
             re = e.getMessage();
         }
-        Assert.assertEquals(true, re.contains(" Query is not running:"));
+        Assert.assertEquals(true, re.contains(" Server response: Failed to find topic:"));
     }
 
     @Test
     public void test_StreamingSQLClient_subscribeStreamingSQL_unsubscribeStreamingSQL_namy_times() throws IOException {
-        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;";
+        String script = "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share keyedTable(`id, 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";";
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         for(int i=0;i<10;i++){
@@ -1865,21 +1862,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_data_1() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-        writer_data(1,"t1","double");
-        writer_data(1,"t2","double");
+        writer_data(1,"" + T1 + "","double");
+        writer_data(1,"" + T2 + "","double");
 
         sleep(500);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -1888,21 +1885,21 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_data_10000() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,10000,1);
-        writer_data(10000,"t1","double");
-        writer_data(10000,"t2","double");
+        writer_data(10000,"" + T1 + "","double");
+        writer_data(10000,"" + T2 + "","double");
 
         sleep(5000);
         System.out.println(bt.getString());
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
         checkData(ex, bt);
-        BasicTable exee = (BasicTable)conn.run("select * from t1;");
+        BasicTable exee = (BasicTable)conn.run("select * from " + T1 + ";");
         System.out.println(exee.rows());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
     }
@@ -1911,14 +1908,14 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_subscribeStreamingSQL_sql_order_by() throws IOException, InterruptedException {
         Preparedata("BOOL[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id order by id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id order by id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
-        writerdata_array(100,5,"t1","bool");
-        writerdata_array(100,5,"t2","bool");
+        writerdata_array(100,5,"" + T1 + "","bool");
+        writerdata_array(100,5,"" + T2 + "","bool");
         sleep(1000);
         BasicTable ex = (BasicTable)conn.run(sqlStr1);
         System.out.println(ex.rows());
@@ -1928,7 +1925,7 @@ public class StreamingSQLClientTest {
         map.put("bt_tmp", bt);
         conn.upload(map);
         Entity ex1 = conn.run("res1 = select * from bt_tmp order by id;\n" +
-                "ex1 = SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id order by id \n" +
+                "ex1 = SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id order by id \n" +
                 "assert 1, each(eqObj, res1.values(), ex1.values())");
         System.out.println(ex1.getString());
         streamingSQLClient.unsubscribeStreamingSQL(id1);
@@ -1938,9 +1935,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_getStreamingSQLSubscriptionInfo_queryId_null() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb",Integer.MIN_VALUE);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
@@ -1958,9 +1955,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_getStreamingSQLSubscriptionInfo_queryId_not_exist() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1,"ddb",Integer.MIN_VALUE);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
@@ -1978,9 +1975,9 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_getStreamingSQLSubscriptionInfo_no_data_change() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("ex:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1);
@@ -1994,22 +1991,22 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_getStreamingSQLSubscriptionInfo() throws IOException, InterruptedException {
         Preparedata("BOOL[]");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, time, t1.value, rowSum(value) FROM t1 FULL JOIN t2 ON t1.id=t2.id order by id\n" ;
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, time, " + T1 + ".value, rowSum(value) FROM " + T1 + " FULL JOIN " + T2 + " ON " + T1 + ".id=" + T2 + ".id order by id\n" ;
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,10,1);
-        writerdata_array(100,5,"t1","bool");
-        writerdata_array(100,5,"t2","bool");
+        writerdata_array(100,5,"" + T1 + "","bool");
+        writerdata_array(100,5,"" + T2 + "","bool");
         sleep(1000);
         BasicDictionary ex1 = streamingSQLClient.getStreamingSQLSubscriptionInfo(id1);
         System.out.println(ex1.getString());
         long lastRecordInsertTime1 = ((BasicTimestamp)ex1.get("lastRecordInsertTime")).getLong();
         long leadingRecordInsertTime1 = ((BasicTimestamp)ex1.get("leadingRecordInsertTime")).getLong();
         long lastUpdatedTime1 = ((BasicTimestamp)ex1.get("lastUpdatedTime")).getLong();
-        writerdata_array(100,5,"t1","bool");
-        writerdata_array(100,5,"t2","bool");
+        writerdata_array(100,5,"" + T1 + "","bool");
+        writerdata_array(100,5,"" + T2 + "","bool");
         BasicDictionary ex2 = streamingSQLClient.getStreamingSQLSubscriptionInfo(id1);
         System.out.println(ex2.getString());
         long lastRecordInsertTime2 = ((BasicTimestamp)ex2.get("lastRecordInsertTime")).getLong();
@@ -2024,20 +2021,20 @@ public class StreamingSQLClientTest {
     public void test_StreamingSQLClient_getStreamingSQLSubscriptionInfo_1() throws IOException, InterruptedException {
         Preparedata("DOUBLE");
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,100,100);
-        writer_data(99,"t1","double");
-        writer_data(99,"t2","double");
+        writer_data(99,"" + T1 + "","double");
+        writer_data(99,"" + T2 + "","double");
         sleep(2000);
         Assert.assertEquals(0, bt.rows());
         conn.run("n=1\n" +
                 "data = table(take(\"A\"+string(100..100000), n) as id, timestamp(2025.09.26T12:36:23.438+1..n) as timestamp, double(rand(rand(-100..100, 1000)*0.23, n) as value));\n" +
-                "t1.append!(data)\n" +
-                "t2.append!(data)");
+                "" + T1 + ".append!(data)\n" +
+                "" + T2 + ".append!(data)");
         sleep(500);
         System.out.println(bt.getString());
         System.out.println(streamingSQLClient.getStreamingSQLSubscriptionInfo(id1).getString());
@@ -2052,23 +2049,23 @@ public class StreamingSQLClientTest {
 
     //@Test
     public void test_StreamingSQLClient_subscribeStreamingSQL_Performance() throws IOException, InterruptedException {
-        String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" ;
+        String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" ;
         conn.run(script);
         StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-        streamingSQLClient.declareStreamingSQLTable("t1");
-        streamingSQLClient.declareStreamingSQLTable("t2");
-        String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
         String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
         System.out.println("id1:"+id1);
         BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-//        writer_data(100,"t1","double");
-//        writer_data(100,"t2","double");
+//        writer_data(100,"" + T1 + "","double");
+//        writer_data(100,"" + T2 + "","double");
         String script1 = "n=1000;\n" +
                 "double = double(rand(rand(-100..100, 1000)*0.23 join take(double(), 4), n));\n" +
                 "data = table(take(\"A\"+string(1..300000), n) as id, timestamp(2025.08.26T12:36:23.438+1..n) as timestamp, double);\n" +
-                "t1.append!(data)\n"+
-                "t2.append!(data)\n";
+                "" + T1 + ".append!(data)\n"+
+                "" + T2 + ".append!(data)\n";
         conn.run(script1);
         long startTime = System.currentTimeMillis();
 
@@ -2098,28 +2095,28 @@ public class StreamingSQLClientTest {
                     "        try{revokeStreamingSQL(sqlStream.queryId)}catch(ex){print ex}\n" +
                     "    }\n" +
                     "    go;\n" +
-                    "    try{revokeStreamingSQLTable(`t1)}catch(ex){print ex}\n" +
-                    "    try{revokeStreamingSQLTable(`t2)}catch(ex){print ex}\n" +
-                    "    try{undef(`t1,SHARED)}catch(ex){print ex}\n" +
-                    "    try{undef(`t2,SHARED)}catch(ex){print ex}");}catch (Exception ex){}
+                    "    try{revokeStreamingSQLTable(`" + T1 + ")}catch(ex){print ex}\n" +
+                    "    try{revokeStreamingSQLTable(`" + T2 + ")}catch(ex){print ex}\n" +
+                    "    try{undef(`" + T1 + ",SHARED)}catch(ex){print ex}\n" +
+                    "    try{undef(`" + T2 + ",SHARED)}catch(ex){print ex}");}catch (Exception ex){}
 
-            String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t1;\n" +
-                    "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as t2;\n" ;
+            String script = "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T1 + ";\n" +
+                    "share table( 1:0, `id`time`value, [SYMBOL, TIMESTAMP, DOUBLE]) as " + T2 + ";\n" ;
             conn.run(script);
             StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
-            streamingSQLClient.declareStreamingSQLTable("t1");
-            streamingSQLClient.declareStreamingSQLTable("t2");
-            String sqlStr1 = "SELECT id, t1.value+t2.value as value FROM t1 INNER JOIN t2 ON t1.time = t2.time order by id, value";
+            streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+            streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+            String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
             String id1 = streamingSQLClient.registerStreamingSQL(sqlStr1);
             System.out.println("id1:"+id1);
             BasicTable bt = streamingSQLClient.subscribeStreamingSQL(id1,1,1);
-//        writer_data(100,"t1","double");
-//        writer_data(100,"t2","double");
+//        writer_data(100,"" + T1 + "","double");
+//        writer_data(100,"" + T2 + "","double");
             String script1 = "n=100000;\n" +
                     "double = double(rand(rand(-100..100, 1000)*0.23 join take(double(), 4), n));\n" +
                     "data = table(take(\"A\"+string(1..300000), n) as id, timestamp(2025.08.26T12:36:23.438+1..n) as timestamp, double);\n" +
-                    "t1.append!(data)\n"+
-                    "t2.append!(data)\n";
+                    "" + T1 + ".append!(data)\n"+
+                    "" + T2 + ".append!(data)\n";
             conn.run(script1);
             long startTime = System.currentTimeMillis();
 
@@ -2147,6 +2144,99 @@ public class StreamingSQLClientTest {
                 .orElse(Double.NaN); // 处理空列表情况
 
         System.out.println("平均值: " + average);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_admin_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "admin","123456");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
+        String queryId = "test_subscribe_admin_getStreamingStat_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        Assert.assertEquals("admin",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_other_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser("test1","123456");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "test1","123456");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
+        String queryId = "test_subscribe_other_user_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("test1",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_user_authMode_scram_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser_authMode("scramUser","123456","scram");
+        StreamingSQLClient streamingSQLClient = new StreamingSQLClient(HOST, PORT, "scramUser","123456");
+        streamingSQLClient.declareStreamingSQLTable("" + T1 + "");
+        streamingSQLClient.declareStreamingSQLTable("" + T2 + "");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
+        String queryId = "test_subscribe_user_authMode_scram_pubTables";
+        streamingSQLClient.registerStreamingSQL(sqlStr1, queryId);
+        streamingSQLClient.subscribeStreamingSQL(queryId);
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\") where actions = \"" + queryId + "\"");
+        System.out.println(re.getString());
+        Assert.assertEquals("scramUser",re.getColumn("authUser").getString(0));
+        streamingSQLClient.unsubscribeStreamingSQL(queryId);
+        streamingSQLClient.revokeStreamingSQL(queryId);
+    }
+
+    @Test(timeout = 60000)
+    public void test_subscribe_many_user_getStreamingStat_pubTables() throws IOException, InterruptedException {
+        Preparedata("DOUBLE");
+        PrepareUser("test1","123456");
+        PrepareUser("test2","123456");
+        PrepareUser("test3","123456");
+        String sqlStr1 = "SELECT id, " + T1 + ".value+" + T2 + ".value as value FROM " + T1 + " INNER JOIN " + T2 + " ON " + T1 + ".time = " + T2 + ".time order by id, value";
+
+        StreamingSQLClient client1 = new StreamingSQLClient(HOST, PORT, "test1","123456");
+        client1.declareStreamingSQLTable("" + T1 + "");
+        client1.declareStreamingSQLTable("" + T2 + "");
+        String queryId1 = "test_subscribe_other_user_pubTables1";
+        client1.registerStreamingSQL(sqlStr1, queryId1);
+        client1.subscribeStreamingSQL(queryId1);
+
+        StreamingSQLClient client2 = new StreamingSQLClient(HOST, PORT, "test2","123456");
+        client2.declareStreamingSQLTable("" + T1 + "");
+        client2.declareStreamingSQLTable("" + T2 + "");
+        String queryId2 = "test_subscribe_other_user_pubTables2";
+        client2.registerStreamingSQL(sqlStr1, queryId2);
+        client2.subscribeStreamingSQL(queryId2);
+
+        StreamingSQLClient client3 = new StreamingSQLClient(HOST, PORT, "test3","123456");
+        client3.declareStreamingSQLTable("" + T1 + "");
+        client3.declareStreamingSQLTable("" + T2 + "");
+        String queryId3 = "test_subscribe_other_user_pubTables3";
+        client3.registerStreamingSQL(sqlStr1, queryId3);
+        client3.subscribeStreamingSQL(queryId3);
+
+        BasicTable re = (BasicTable)conn.run("select tableName, subscriber, actions, authUser from getStreamingStat(\"pubTables\")");
+        System.out.println(re.getString());
+        Assert.assertEquals("[test1,test2,test3]",re.getColumn("authUser").getString());
+
+        client1.unsubscribeStreamingSQL(queryId1);
+        client1.revokeStreamingSQL(queryId1);
+        client2.unsubscribeStreamingSQL(queryId2);
+        client2.revokeStreamingSQL(queryId2);
+        client3.unsubscribeStreamingSQL(queryId3);
+        client3.revokeStreamingSQL(queryId3);
     }
 }
 

@@ -35,7 +35,7 @@ public abstract class AbstractClient implements MessageDispatcher {
     protected CopyOnWriteArraySet<String> waitReconnectTopic = new CopyOnWriteArraySet<>();
     protected Map<String, StreamDeserializer> subInfos_ = new HashMap<>();
     protected HashMap<List<String>, List<String>> users = new HashMap<>();
-    protected boolean isClose_ = false;
+    protected volatile boolean isClose_ = false;
     protected LinkedBlockingQueue<DBConnection> connList = new LinkedBlockingQueue<>();
     protected static boolean ifUseBackupSite;
     protected String lastBackupSiteTopic = "";
@@ -46,6 +46,10 @@ public abstract class AbstractClient implements MessageDispatcher {
     protected BlockingQueue<List<IMessage>> lastQueue;
     protected String lastSuccessSubscribeTopic = "";
     protected List<HAStreamTableInfo> haStreamTableInfo= new ArrayList<>();
+    // One reconnect thread calls subscribeInternal while user threads also do. Thread-local keeps that context off user subscriptions.
+    private final ThreadLocal<Boolean> reconnecting = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private final ThreadLocal<BlockingQueue<List<IMessage>>> reconnectQueue = new ThreadLocal<>();
+    private final Map<String, Site> activeSiteByTopic = new ConcurrentHashMap<>();
 
     private Daemon daemon = null;
 
@@ -263,14 +267,8 @@ public abstract class AbstractClient implements MessageDispatcher {
             Site[] sites = trueTopicToSites.get(topic);
             if (sites == null || sites.length == 0)
                 return;
-            if (sites.length == 1)
-                sites[0].msgId = msgId;
-
-            if (ifUseBackupSite) {
-                for (Site site : sites) {
-                    site.msgId = msgId;
-                }
-            }
+            for (Site site : sites)
+                site.msgId = msgId;
         }
     }
 
@@ -278,28 +276,53 @@ public abstract class AbstractClient implements MessageDispatcher {
         if (currentSiteIndexMap.isEmpty()) {
             synchronized (reconnectTable) {
                 topic = HATopicToTrueTopic.get(topic);
-                queueManager.removeQueue(topic);
-                Site[] sites = null;
+                Site[] sites;
                 synchronized (trueTopicToSites) {
                     sites = trueTopicToSites.get(topic);
                 }
                 if (sites == null || sites.length == 0)
                     return false;
-                if (sites.length == 1) {
-                    if (!sites[0].reconnect)
-                        return false;
-                }
-                Site site = getActiveSite(sites);
-                if (site != null) {
-                    if (!doReconnect(site)) {
-                        waitReconnectTopic.add(topic);
-                        return false;
-                    } else {
-                        waitReconnectTopic.remove(topic);
-                        return true;
-                    }
-                } else {
+                if (!sites[0].reconnect || sites[0].closed || isClose()) {
+                    waitReconnectTopic.remove(topic);
                     return false;
+                }
+                BlockingQueue<List<IMessage>> savedQueue = queueManager.getQueue(topic);
+                queueManager.removeQueue(topic);
+                boolean success = false;
+                try {
+                    Set<String> attempted = new HashSet<>();
+                    for (Site site : sites) {
+                        if (site == null || site.closed || isClose())
+                            continue;
+                        if (!attempted.add(site.host + ":" + site.port))
+                            continue;
+                        reconnecting.set(true);
+                        reconnectQueue.set(savedQueue);
+                        boolean reconnected = false;
+                        try {
+                            reconnected = doReconnect(site);
+                        } finally {
+                            reconnecting.set(false);
+                            reconnectQueue.remove();
+                        }
+                        if (site.closed || isClose()) {
+                            waitReconnectTopic.remove(topic);
+                            return false;
+                        }
+                        if (reconnected) {
+                            success = true;
+                            break;
+                        }
+                    }
+                    if (success)
+                        waitReconnectTopic.remove(topic);
+                    else
+                        waitReconnectTopic.add(topic);
+                    return success;
+                } finally {
+                    if (!success && !sites[0].closed && !isClose()
+                            && savedQueue != null && queueManager.getQueue(topic) == null)
+                        queueManager.restoreQueue(topic, savedQueue);
                 }
             }
         } else {
@@ -312,6 +335,8 @@ public abstract class AbstractClient implements MessageDispatcher {
                     sites = trueTopicToSites.get(topic);
                 }
                 if (sites == null || sites.length == 0)
+                    return false;
+                if (sites[0].closed || isClose())
                     return false;
                 if (sites.length == 1) {
                     if (!sites[0].reconnect)
@@ -400,7 +425,7 @@ public abstract class AbstractClient implements MessageDispatcher {
         }
     }
 
-    private Site getActiveSite(Site[] sites) {
+    Site getActiveSite(Site[] sites) {
         int siteId = 0;
         int siteNum = sites.length;
 
@@ -762,6 +787,11 @@ public abstract class AbstractClient implements MessageDispatcher {
                     }
 
                     re = dbConn.run("publishTable", params);
+                    if (reconnecting.get() && (isClose() || subscriptionStopped(topic))) {
+                        dbConn.close();
+                        dbConn = null;
+                        throw new IOException("Subscription stopped during reconnect");
+                    }
                     connList.add(dbConn);
                     users.put(tp, usr);
                     if (ifUseBackupSite) {
@@ -798,7 +828,7 @@ public abstract class AbstractClient implements MessageDispatcher {
                                 HATopicToTrueTopic.put(topic, topic);
                             }
                         }
-                        if (subInfos_.containsKey(topic)){
+                        if (subInfos_.containsKey(topic) && !reconnecting.get()){
                             throw new RuntimeException("Subscription with topic " + topic + " exist. ");
                         }else {
                             subInfos_.put(topic, deserializer);
@@ -824,7 +854,8 @@ public abstract class AbstractClient implements MessageDispatcher {
                             trueTopicToSites.put(topic, sites);
                         }
                     }
-
+                    rememberActiveSite(topic, host, port, tableName, actionName, handler, offset, reconnect,
+                            filter, deserializer, allowExistTopic, userName, passWord, msgAsTable);
                     break;
                 } catch (Exception ex) {
                     Object[] hostPort = new Object[2];
@@ -837,14 +868,19 @@ public abstract class AbstractClient implements MessageDispatcher {
                         throw ex;
                     }
                 } finally {
-                    if (listeningPort > 0)
+                    if (listeningPort > 0 && dbConn != null)
                         dbConn.close();
                 }
             }
         }
 
         BlockingQueue<List<IMessage>> queue;
-        if (createSubInfo) {
+        if (reconnecting.get() && !createSubInfo) {
+            queue = reconnectQueue.get();
+            if (queue == null)
+                throw new IOException("Missing message queue for reconnecting topic " + topic);
+            queueManager.restoreQueue(topic, queue);
+        } else if (createSubInfo) {
             queue = queueManager.addQueue(topic);
             lastQueue = queue;
         } else {
@@ -1023,8 +1059,10 @@ public abstract class AbstractClient implements MessageDispatcher {
     }
 
     protected void unsubscribeInternal(String host, int port, String tableName, String actionName) throws IOException {
+        String requestedHost = host;
+        int requestedPort = port;
         synchronized (this) {
-            DBConnection dbConn = new DBConnection();
+            DBConnection dbConn = createControlDBConnection();
             if (!currentSiteIndexMap.isEmpty()) {
                 String topic = tableNameToTrueTopic.get( host + ":" + port + "/" + tableName + "/" + actionName);
                 Integer currentSiteIndex = currentSiteIndexMap.get(topic);
@@ -1057,12 +1095,8 @@ public abstract class AbstractClient implements MessageDispatcher {
             List<String> usr = users.get(tp);
             String user = usr.get(0);
             String pwd = usr.get(1);
-
-            if (!user.equals(""))
-                dbConn.connect(host, port, user, pwd);
-            else
-                dbConn.connect(host, port);
             try {
+                connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
                 String localIP = this.listeningHost;
                 if(localIP.equals(""))
                     localIP = dbConn.getLocalAddress().getHostAddress();
@@ -1084,6 +1118,7 @@ public abstract class AbstractClient implements MessageDispatcher {
                 for (int i = 0; i < sites.length; i++)
                     sites[i].closed = true;
 
+                clearSubscriptionTracking(topic);
                 log.info("Successfully unsubscribed table " + fullTableName);
             } catch (Exception ex) {
                 throw ex;
@@ -1091,6 +1126,91 @@ public abstract class AbstractClient implements MessageDispatcher {
                 dbConn.close();
             }
         }
+    }
+
+    protected void clearSubscriptionTracking(String topic) {
+        activeSiteByTopic.remove(topic);
+        waitReconnectTopic.remove(topic);
+    }
+
+    Site getSubscribedSite(String host, int port, String tableName, String actionName) {
+        String topic = getSubscribedTopic(host, port, tableName, actionName);
+        return topic == null ? null : activeSiteByTopic.get(topic);
+    }
+
+    private String getSubscribedTopic(String host, int port, String tableName, String actionName) {
+        String topic;
+        synchronized (tableNameToTrueTopic) {
+            topic = tableNameToTrueTopic.get(host + ":" + port + "/" + tableName + "/" + actionName);
+        }
+        return topic;
+    }
+
+    private void stopLocalSubscription(String topic) {
+        if (topic == null)
+            return;
+        synchronized (trueTopicToSites) {
+            Site[] sites = trueTopicToSites.get(topic);
+            if (sites != null) {
+                for (Site site : sites)
+                    site.closed = true;
+            }
+        }
+        queueManager.removeQueue(topic);
+        clearSubscriptionTracking(topic);
+    }
+
+    private boolean subscriptionStopped(String topic) {
+        Site[] sites = trueTopicToSites.get(topic);
+        if (sites == null || sites.length == 0)
+            return false;
+        for (Site site : sites) {
+            if (!site.closed)
+                return false;
+        }
+        return true;
+    }
+
+    private void rememberActiveSite(String topic, String host, int port, String tableName, String actionName,
+                                    MessageHandler handler, long offset, boolean reconnect, Vector filter,
+                                    StreamDeserializer deserializer, boolean allowExistTopic, String userName,
+                                    String passWord, boolean msgAsTable) {
+        if (topic == null || topic.isEmpty() || !currentSiteIndexMap.isEmpty())
+            return;
+        activeSiteByTopic.put(topic, new Site(host, port, tableName, actionName, handler, offset - 1, reconnect,
+                filter, deserializer, allowExistTopic, userName, passWord, msgAsTable));
+        synchronized (tableNameToTrueTopic) {
+            tableNameToTrueTopic.put(host + ":" + port + "/" + tableName + "/" + actionName, topic);
+        }
+    }
+
+    protected DBConnection createControlDBConnection() {
+        return new DBConnection();
+    }
+
+    /**
+     * Sends stopPublishTable to the node that actually accepted the subscription.
+     * {@code requestedHost}/{@code requestedPort} is the address the user passed in;
+     * {@code host}/{@code port} may already have been rewritten for local cleanup keys.
+     */
+    protected void connectUnsubscribe(DBConnection dbConn, String requestedHost, int requestedPort,
+                                      String host, int port, String tableName, String actionName,
+                                      String user, String password) throws IOException {
+        Site active = null;
+        if (currentSiteIndexMap.isEmpty()) {
+            active = getSubscribedSite(requestedHost, requestedPort, tableName, actionName);
+            if (active == null)
+                active = getSubscribedSite(host, port, tableName, actionName);
+        }
+        String connectHost = active == null ? host : active.host;
+        int connectPort = active == null ? port : active.port;
+        // Cancellation is local even when the publisher cannot be reached.
+        stopLocalSubscription(getSubscribedTopic(requestedHost, requestedPort, tableName, actionName));
+        stopLocalSubscription(getSubscribedTopic(host, port, tableName, actionName));
+        if (user != null && !user.equals(""))
+            dbConn.connect(connectHost, connectPort, user, password);
+        else
+            dbConn.connect(connectHost, connectPort);
     }
 
     public void close(){
@@ -1113,10 +1233,10 @@ public abstract class AbstractClient implements MessageDispatcher {
             conn.connect(host, port);
             String version = conn.run("version", new ArrayList<>()).getString();
 
-            String[] _ = version.split(" ")[0].split("\\.");
-            int v0 = Integer.parseInt(_[0]);
-            int v1 = Integer.parseInt(_[1]);
-            int v2 = Integer.parseInt(_[2]);
+            String[] versionParts = version.split(" ")[0].split("\\.");
+            int v0 = Integer.parseInt(versionParts[0]);
+            int v1 = Integer.parseInt(versionParts[1]);
+            int v2 = Integer.parseInt(versionParts[2]);
 
             if ((v0 == 2 && v1 == 0 && v2 >= 9) || (v0 == 2 && v1 == 10) || (v0 == 3 && v1 == 0 && v2 >= 0)) {
                 //server only support reverse connection
@@ -1166,7 +1286,7 @@ public abstract class AbstractClient implements MessageDispatcher {
             dbConn.connect(host, port);
     }
 
-    private DBConnection createSubscribeInternalDBConnection() {
+    DBConnection createSubscribeInternalDBConnection() {
         DBConnection dbConn;
         if (listeningPort > 0)
             dbConn = new DBConnection();

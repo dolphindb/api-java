@@ -982,6 +982,8 @@ public class StreamingSQLResultUpdater {
                             scale = ((BasicArrayVector) table.getColumn(i)).getScale();
                         }
                         emptyColumns.add(new BasicArrayVector(table.getColumn(i).getDataType(), 0, scale));
+                    } else if (table.getColumn(i).getDataType() == Entity.DATA_TYPE.DT_ANY) {
+                        emptyColumns.add(new BasicAnyVector(0));
                     } else {
                         int scale = -1;
                         if (table.getColumn(i).getDataType() == Entity.DATA_TYPE.DT_DECIMAL32) {

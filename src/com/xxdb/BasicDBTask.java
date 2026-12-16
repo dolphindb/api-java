@@ -10,6 +10,7 @@ import com.xxdb.data.Entity;
 public class BasicDBTask implements DBTask {
 	private String script;
 	private List<Entity> args;
+	private final Boolean runCompress;
 	private DBConnection conn;
 	private Entity result = null;
 	private String errMsg = null;
@@ -18,22 +19,41 @@ public class BasicDBTask implements DBTask {
 	private int timeOut = -1;
 
 	public BasicDBTask(String script, List<Entity> args) {
-		this.script = script;
-		this.args = args;
-		latch = new CountDownLatch(1);
+		this(script, args, null);
 	}
 
 	public BasicDBTask(String script) {
 		this(script, null);
 	}
 
+	public BasicDBTask(String script, boolean compress) {
+		this(script, null, Boolean.valueOf(compress));
+	}
+
+	public BasicDBTask(String script, List<Entity> args, boolean compress) {
+		this(script, args, Boolean.valueOf(compress));
+	}
+
+	private BasicDBTask(String script, List<Entity> args, Boolean compress) {
+		this.runCompress = compress;
+		this.script = script;
+		this.args = args;
+		latch = new CountDownLatch(1);
+	}
+
 	@Override
 	public Entity call() {
 		try {
-			if (args != null)
-				result = conn.run(script, args);
-			else
-				result = conn.run(script);
+			if (runCompress == null) {
+				if (args != null)
+					result = conn.run(script, args);
+				else
+					result = conn.run(script);
+			} else if (args != null) {
+				result = conn.run(script, args, runCompress);
+			} else {
+				result = conn.run(script, false, runCompress);
+			}
 			errMsg = null;
 			synchronized (this) {
 				status = TaskStatus.SUCCESS;

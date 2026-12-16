@@ -41,4 +41,9 @@ public class QueueManager {
     public synchronized void removeQueue(String topic) {
         queueMap.remove(topic);
     }
+
+    synchronized void restoreQueue(String topic, BlockingQueue<List<IMessage>> queue) {
+        if (topic != null && queue != null)
+            queueMap.put(topic, queue);
+    }
 }

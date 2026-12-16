@@ -97,16 +97,15 @@ public class EventClient extends AbstractClient {
 
     @Override
     protected void unsubscribeInternal(String host, int port, String tableName, String actionName) throws IOException {
-        DBConnection dbConn = new DBConnection();
+        String requestedHost = host;
+        int requestedPort = port;
+        DBConnection dbConn = createControlDBConnection();
         List<String> tp = Arrays.asList(host, String.valueOf(port), tableName, actionName);
         List<String> usr = users.get(tp);
         String user = usr.get(0);
         String pwd = usr.get(1);
-        if (!user.equals(""))
-            dbConn.connect(host, port, user, pwd);
-        else
-            dbConn.connect(host, port);
         try {
+            connectUnsubscribe(dbConn, requestedHost, requestedPort, host, port, tableName, actionName, user, pwd);
             String localIP = this.listeningHost;
             if(localIP.equals(""))
                 localIP = dbConn.getLocalAddress().getHostAddress();
@@ -132,6 +131,7 @@ public class EventClient extends AbstractClient {
             synchronized (queueManager) {
                 queueManager.removeQueue(topic);
             }
+            clearSubscriptionTracking(topic);
             log.info("Successfully unsubscribed table " + fullTableName);
         } catch (Exception ex) {
             throw ex;
@@ -144,6 +144,8 @@ public class EventClient extends AbstractClient {
 
     @Override
     protected boolean doReconnect(Site site) {
+        if (site == null)
+            return false;
         try {
             site.getHost();
             subscribe(site.getHost(), site.getPort(), site.getTableName(), site.getActionName(), site.getHandler(), site.getMsgId() + 1, true, site.getFilter(), site.getUserName(), site.getPassWord());
