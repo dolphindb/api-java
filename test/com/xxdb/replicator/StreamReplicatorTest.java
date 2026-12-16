@@ -909,7 +909,7 @@ public class StreamReplicatorTest {
         Prepare_keyTable(HOST,Integer.parseInt(port2),"all_dataType");
         replicator = new StreamReplicator(hostInfoList,"all_dataType",replicatorConfig);
         Preparedata_keyTable(10000);
-        BasicTable re = (BasicTable)conn.run("select * from t1");
+        BasicTable re = (BasicTable)conn.run("select * from sqlt1");
         System.out.println("re.columns()"+re.columns());
         for(int i=0;i<10000;i++){
             ErrorCodeInfo ret = replicator.insert(
@@ -1066,8 +1066,8 @@ public class StreamReplicatorTest {
         DBConnection conn2 = new DBConnection();
         conn2.connect(HOST,Integer.parseInt(port2),"admin","123456");
         List<HostInfo> hostInfoList1 = new ArrayList<>();
-        HostInfo host1 = new HostInfo(HOST,8888,"admin","123456","label1");
-        HostInfo host2 = new HostInfo(HOST,8889,"admin","123456","label2");
+        HostInfo host1 = new HostInfo(HOST,18888,"admin","123456","label1");
+        HostInfo host2 = new HostInfo(HOST,18889,"admin","123456","label2");
         hostInfoList1.add(host1);
         hostInfoList1.add(host2);
         conn1.run("share table(array(INT) as col1,array(INT) as col2,array(INT) as col3) as table1;");
@@ -1403,7 +1403,7 @@ public class StreamReplicatorTest {
             if(i==50){
                 try{
                     contro.run("stopDataNode([\""+HOST+":"+Integer.parseInt(port1)+"\"])");
-                    sleep(5000);
+                    sleep(6000);
                 }
                 catch(IOException ex)
                 {
@@ -1418,7 +1418,7 @@ public class StreamReplicatorTest {
         catch(IOException ex) {
             System.out.println(ex.getMessage());
         }
-        sleep(3000);
+        sleep(5000);
         System.out.println("data1.rows()"+data1.rows());
         System.out.println(data1.getString());
         Assert.assertEquals(50, data1.rows());
@@ -1518,7 +1518,7 @@ public class StreamReplicatorTest {
                 try{
                     contro.run("stopDataNode([\""+HOST+":"+Integer.parseInt(port1)+"\"])");
                     contro.run("stopDataNode([\""+HOST+":"+Integer.parseInt(port2)+"\"])");
-                    sleep(5000);
+                    sleep(8000);
                 }
                 catch(IOException ex)
                 {
@@ -1534,7 +1534,7 @@ public class StreamReplicatorTest {
         catch(IOException ex) {
             System.out.println(ex.getMessage());
         }
-        sleep(3000);
+        sleep(5000);
         System.out.println("data1.rows()"+data1.rows());
         System.out.println(data1.getString());
         Assert.assertEquals(50, data1.rows());

@@ -1117,7 +1117,7 @@ public class AutoFitTableAppenderTest {
     public void test_AutoFitTableAppender_ArrayVector_BigSingleRow() throws Exception {
         String script = "if(existsDatabase(\"dfs://testArrayVectorBig\")){ dropDatabase(\"dfs://testArrayVectorBig\") }\n" +
                 "db=database(\"dfs://testArrayVectorBig\",RANGE,int(1..10),,\"TSDB\")\n" +
-                "t = table(1000000:0,`cint`arr,[INT,INT[]])\n" +
+                "t = table(1000000:0,`cint`arr,[INT,FLOAT[]])\n" +
                 "pt = db.createPartitionedTable(t,`pt,`cint,,`cint)";
         conn.run(script);
         conn = new DBConnection(false,false,true);
